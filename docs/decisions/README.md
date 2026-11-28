@@ -80,3 +80,4 @@ Records dated before 2026-11-20 were reconstructed from the original design spec
 - [0059-a-preference-verdict-counts-as-a-dispute-for-guidance-learning.md](0059-a-preference-verdict-counts-as-a-dispute-for-guidance-learning.md): A preference verdict counts as a dispute for guidance learning
 - [0060-address-comments-merges-the-base-and-fixes-failing-ci.md](0060-address-comments-merges-the-base-and-fixes-failing-ci.md): Address-comments merges the base and fixes failing CI
 - [0061-feedback-reports-a-missing-reviewer-only-after-the-retry.md](0061-feedback-reports-a-missing-reviewer-only-after-the-retry.md): Feedback reports a missing reviewer only after the retry
+- [0062-review-skills-wait-for-every-reviewer-before-ingest.md](0062-review-skills-wait-for-every-reviewer-before-ingest.md): Review skills wait for every reviewer before ingest
