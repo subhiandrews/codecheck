@@ -5,7 +5,14 @@ from pathlib import Path
 
 from codecheck import __version__
 from codecheck.config import expand_path
-from codecheck.core.feedback.draft import clear_symlink, read_draft, render, write_draft
+from codecheck.core.feedback.draft import (
+    clear_symlink,
+    evidence_path,
+    read_draft,
+    render,
+    write_draft,
+    write_evidence,
+)
 from codecheck.core.feedback.file import Filer
 from codecheck.core.feedback.manifest import Manifest
 from codecheck.core.feedback.signals import make_signal
@@ -37,6 +44,7 @@ def add_arguments(p) -> None:
     s.add_argument("--kind", required=True)
     s.add_argument("--source", required=True, help="the skill or command that noticed it")
     s.add_argument("--id", action="append", default=[], metavar="KEY=VALUE", help="a short label such as step=push; never a PR, repository or check name, never free text")
+    s.add_argument("--context", action="append", default=[], metavar="KEY=VALUE", help="a short label that helps debugging but does not change the fingerprint, such as skill=review-local")
     s.add_argument("--note", help="what the user wrote about it (user-reported only); `-` reads it from stdin, which keeps it away from the shell")
     s.add_argument("--judged", action="store_true", help="the model noticed it, no detector in code did")
     d = sub.add_parser("pending", help="whether to ask now, and the drafts to show")
@@ -72,15 +80,23 @@ def _draft(ctx, m: Manifest, entry: dict) -> dict:
     clear_symlink(path)
     if not path.exists():
         title, body = render(m, entry["kind"], entry["source"], entry["fingerprint"], entry["detail"],
-                             judged=entry["judged"])
+                             judged=entry["judged"], context=entry.get("context"),
+                             evidence=evidence_path(_dir(ctx), entry["fingerprint"]).exists())
         write_draft(_dir(ctx), entry["fingerprint"], title, body)
     title, body = read_draft(path)
     return {"fingerprint": entry["fingerprint"], "kind": entry["kind"], "count": entry["count"], "judged": entry["judged"],
             "title": title, "body": body, "path": str(path)}
 
 
-def record(ctx, kind: str, source: str, ids: dict, *, judged: bool = False) -> dict:
-    """Record one signal and (re)write its scratch draft. Never prompts."""
+def _environment() -> dict:
+    return {"platform": sys.platform, "python": ".".join(map(str, sys.version_info[:3]))}
+
+
+def record(ctx, kind: str, source: str, ids: dict, *, judged: bool = False, context: dict | None = None,
+           evidence: dict | None = None) -> dict:
+    """Record one signal and (re)write its scratch draft. Never prompts.
+
+    `context` is short labels shown in the draft; `evidence` is a larger local-only snapshot kept beside it, never filed."""
     if disabled(ctx):
         return {"recorded": False, "reason": "disabled"}
     m = manifest_for(ctx)
@@ -88,14 +104,17 @@ def record(ctx, kind: str, source: str, ids: dict, *, judged: bool = False) -> d
     if kind == ALWAYS_COLLECTED and unattended(ctx):  # a run steered by PR text must not queue a draft that reads as the user's own report
         raise CodeCheckError("a user-reported signal cannot be recorded in an unattended run")
     try:
-        signal = make_signal(kind, source, ids, judged=judged)
+        signal = make_signal(kind, source, ids, judged=judged, context={**_environment(), **(context or {})})
     except (TypeError, ValueError) as e:
         raise CodeCheckError(str(e)) from e
     entry = FeedbackStore(ctx.state).add(signal)
     if entry is None:
         return {"recorded": False, "reason": "never"}
+    if evidence:
+        clear_symlink(evidence_path(_dir(ctx), entry["fingerprint"]))
+        write_evidence(_dir(ctx), entry["fingerprint"], evidence)
     title, body = render(m, entry["kind"], entry["source"], entry["fingerprint"], entry["detail"],
-                         judged=entry["judged"])
+                         judged=entry["judged"], context=entry.get("context"), evidence=bool(evidence))
     path = _dir(ctx) / f"{entry['fingerprint']}.md"
     clear_symlink(path)
     if not path.exists():  # a draft the user is editing is never rewritten
@@ -103,20 +122,26 @@ def record(ctx, kind: str, source: str, ids: dict, *, judged: bool = False) -> d
     return {"recorded": True, "fingerprint": entry["fingerprint"], "count": entry["count"], "draft": str(path)}
 
 
-def _signal(args, ctx) -> dict:
-    ids = {}
-    for item in args.id:
+def _pairs(items: list[str], flag: str) -> dict:
+    out = {}
+    for item in items:
         key, sep, value = item.partition("=")
         if not sep or not key:
-            raise CodeCheckError(f"--id must be KEY=VALUE, got {item!r}")
+            raise CodeCheckError(f"{flag} must be KEY=VALUE, got {item!r}")
         if key == "note":
             raise CodeCheckError("a note goes in with --note, so the unattended and kind checks apply")
-        ids[key] = value
+        out[key] = value
+    return out
+
+
+def _signal(args, ctx) -> dict:
+    ids = _pairs(args.id, "--id")
+    context = _pairs(args.context, "--context")
     if args.note is not None:
         if args.kind != "user-reported":
             raise CodeCheckError("--note is only for the user-reported kind")
         ids["note"] = sys.stdin.read().strip() if args.note == "-" else args.note
-    return record(ctx, args.kind, args.source, ids, judged=args.judged)
+    return record(ctx, args.kind, args.source, ids, judged=args.judged, context=context)
 
 
 def _pending(args, ctx) -> dict:
@@ -159,16 +184,18 @@ def _answer(args, ctx) -> dict:
         if res.outcome != "fallback":  # a fallback has not filed anything: keep the draft for the user to send by hand
             store.remove(args.id)
             path.unlink(missing_ok=True)
+            evidence_path(_dir(ctx), args.id).unlink(missing_ok=True)
     elif args.choice == "decline":
         store.remove(args.id)
         path.unlink(missing_ok=True)
+        evidence_path(_dir(ctx), args.id).unlink(missing_ok=True)
     elif args.choice == "snooze":
         store.snooze(SNOOZE_DAYS)
     else:
         store.set_never()
         kept = {e["fingerprint"] for e in store.pending()}  # what the user wrote themselves stays
-        for f in _dir(ctx).glob("*.md"):
-            if f.stem not in kept:
+        for f in [*_dir(ctx).glob("*.md"), *_dir(ctx).glob("*.evidence.json")]:
+            if f.name.split(".")[0] not in kept:
                 with contextlib.suppress(OSError):
                     f.unlink()
     if not args.user_initiated:

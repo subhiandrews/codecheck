@@ -1006,3 +1006,66 @@ def test_a_stray_file_with_nothing_missing_still_records_a_feedback_signal(tmp_p
     call(ctx, "ingest", "--run", out["run_id"])
     [entry] = FeedbackStore(ctx.state).pending()
     assert entry["kind"] == "findings-missing" and entry["detail"] == {"missing": "none", "stray": 1}
+
+
+def _pending_feedback(ctx) -> dict:
+    return (ctx.state.get("feedback:state") or {}).get("pending", {})
+
+
+def test_first_ingest_with_a_missing_reviewer_records_no_feedback_but_a_failed_retry_does(tmp_path):
+    ctx, _provider, pr = pr_setup(tmp_path, review=ReviewConfig(auto_approve=True))
+    out = run_pr_context(ctx, pr)
+    run_dir = Path(out["run_dir"])
+    members = out["panel"]["members"]
+    write_findings(run_dir, {m: [] for m in members[1:]})
+    _code, first = call(ctx, "ingest", "--run", out["run_id"])
+    assert first["missing"] == [members[0]] and first["attempt"] == 1
+    assert _pending_feedback(ctx) == {}  # the skill's one retry is expected to fix this
+    _code, second = call(ctx, "ingest", "--run", out["run_id"])  # the retry wrote nothing either
+    assert second["attempt"] == 2
+    [entry] = _pending_feedback(ctx).values()
+    assert entry["kind"] == "findings-missing" and entry["detail"] == {"missing": members[0], "stray": 0}
+    assert entry["context"]["attempt"] == 2 and entry["context"]["missing_first_try"] == 1
+    assert entry["context"]["members"] == len(members) and entry["context"]["skill"]
+    evidence = json.loads((Path(ctx.config.state_dir) / "feedback" / f"{entry['fingerprint']}.evidence.json").read_text())
+    assert evidence["earlier_missing"] == [members[0]] and any(r["name"] == f"{members[1]}.json" for r in evidence["findings_dir"])
+
+
+def test_a_retry_that_fixes_the_missing_reviewer_records_nothing(tmp_path):
+    ctx, _provider, pr = pr_setup(tmp_path, review=ReviewConfig(auto_approve=True))
+    out = run_pr_context(ctx, pr)
+    run_dir = Path(out["run_dir"])
+    members = out["panel"]["members"]
+    write_findings(run_dir, {m: [] for m in members[1:]})
+    call(ctx, "ingest", "--run", out["run_id"])
+    write_findings(run_dir, {members[0]: []})
+    _code, second = call(ctx, "ingest", "--run", out["run_id"])
+    assert second["missing"] == [] and _pending_feedback(ctx) == {}
+
+
+def test_a_stray_findings_file_is_reported_on_the_first_ingest(tmp_path):
+    ctx, _provider, pr = pr_setup(tmp_path, review=ReviewConfig(auto_approve=True))
+    out = run_pr_context(ctx, pr)
+    run_dir = Path(out["run_dir"])
+    write_findings(run_dir, {m: [] for m in out["panel"]["members"]})
+    (run_dir / "findings" / "rust-reviewer.json").write_text("[]")
+    call(ctx, "ingest", "--run", out["run_id"])
+    [entry] = _pending_feedback(ctx).values()
+    assert entry["detail"] == {"missing": "none", "stray": 1} and entry["context"]["stray_files"] == 1
+
+
+def test_a_model_name_with_brackets_does_not_drop_the_feedback_signal(tmp_path):
+    """A configured model like `opus[1m]` is valid config but not a feedback label; it is sanitised, not fatal."""
+    ctx, _provider, pr = pr_setup(tmp_path, review=ReviewConfig(auto_approve=True))
+    out = run_pr_context(ctx, pr)
+    run_dir = Path(out["run_dir"])
+    members = out["panel"]["members"]
+    meta_path = run_dir / "context.json"
+    meta = json.loads(meta_path.read_text())
+    meta["models"] = {**meta.get("models", {}), members[0]: "opus[1m]"}
+    meta_path.write_text(json.dumps(meta))
+    write_findings(run_dir, {m: [] for m in members[1:]})
+    call(ctx, "ingest", "--run", out["run_id"])
+    call(ctx, "ingest", "--run", out["run_id"])
+    [entry] = _pending_feedback(ctx).values()
+    assert entry["context"]["missing_models"] == "opus_1m_"

@@ -215,3 +215,25 @@ def test_a_draft_that_is_a_symlink_is_never_written_through_or_read(tmp_path):
     assert outside.read_text() == "do not touch"
     with pytest.raises(CodeCheckError):
         read_draft(d / "abc123def456.md")
+
+
+def test_context_is_shown_but_stays_out_of_the_fingerprint():
+    a = make_signal("attempt-exhausted", "ingest", {"missing": "security"}, context={"skill": "review-local", "attempt": 2})
+    b = make_signal("attempt-exhausted", "ingest", {"missing": "security"}, context={"skill": "review-pr", "attempt": 3})
+    assert a.fingerprint == b.fingerprint and a.context == {"skill": "review-local", "attempt": 2}
+    _title, body = render(M, a.kind, a.source, a.fingerprint, a.detail, judged=False, context=a.context, evidence=True)
+    assert "Context:" in body and "- skill: review-local" in body and f"{a.fingerprint}.evidence.json" in body
+
+
+def test_context_values_must_be_short_labels():
+    with pytest.raises(ValueError):
+        make_signal("findings-missing", "ingest", {}, context={"skill": "a sentence with spaces"})
+    with pytest.raises(ValueError):
+        make_signal("user-reported", "feedback", {}, context={"note": "free text is for --note only"})
+
+
+def test_the_store_keeps_the_latest_context(tmp_path):
+    s, _box = store(tmp_path)
+    s.add(make_signal("findings-missing", "ingest", {"missing": "x"}, context={"attempt": 2}))
+    entry = s.add(make_signal("findings-missing", "ingest", {"missing": "x"}, context={"attempt": 3}))
+    assert entry["count"] == 2 and entry["context"] == {"attempt": 3}

@@ -33,7 +33,7 @@ Stop at once, saying nothing, if `CODE_CHECK_UNATTENDED` or `CODE_CHECK_HEADLESS
 
 ## Recording a problem you noticed
 
-Another skill may send you here after something looked like a defect in code-check (a command failed unexpectedly, an agent went off track or looped, a finding was disputed). Record it first with `code-check feedback signal --kind agent-off-track --judged --source <skill> --id step=<label>`, using one of: `attempt-exhausted`, `rerun-refused`, `findings-missing`, `push-refused`, `loop-failed`, `thread-resolved-unfixed`, `finding-disputed`, `agent-off-track`. Ids are short labels, never free text, names or code. Then go on as in "Without an argument".
+Another skill may send you here after something looked like a defect in code-check (a command failed unexpectedly, an agent went off track or looped, a finding was disputed). Record it first with `code-check feedback signal --kind agent-off-track --judged --source <skill> --id step=<label>`, using one of: `attempt-exhausted`, `rerun-refused`, `findings-missing`, `push-refused`, `loop-failed`, `thread-resolved-unfixed`, `finding-disputed`, `agent-off-track`. Ids and `--context` values are short labels, never free text, names or code; context never splits repeats of the same problem. Then go on as in "Without an argument".
 
 ## Rules
 
