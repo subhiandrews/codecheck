@@ -2,6 +2,12 @@
 
 User-visible changes per release, newest first. Earlier releases: `git log`. The top entry must match `VERSION` (`tests/test_changelog.py`).
 
+## [1.8.1]
+
+### Changed
+- Feedback drafts carry context labels (skill, mode, attempt, platform) and keep a local-only evidence snapshot beside the draft, so a report can be debugged after the run directory is gone. `feedback signal` takes `--context KEY=VALUE`.
+- A missing reviewer is reported to feedback only if it is still missing after the skills' one retry; a stray findings file is reported at once. `ingest` output gains `attempt`.
+
 ## [1.8.0]
 
 ### Changed

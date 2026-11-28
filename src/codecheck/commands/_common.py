@@ -34,12 +34,12 @@ def busy_checkout(ctx, clone: str) -> str | None:
     return "checkout has uncommitted changes; babysit will not start in it" if dirty else None
 
 
-def note_feedback(ctx, kind: str, source: str, **ids) -> None:
+def note_feedback(ctx, kind: str, source: str, *, context: dict | None = None, evidence: dict | None = None, **ids) -> None:
     """Record a feedback signal. It must never change what a command returns, so every failure is swallowed."""
     try:
         from codecheck.commands.feedback import record
 
-        record(ctx, kind, source, ids)
+        record(ctx, kind, source, ids, context=context, evidence=evidence)
     except Exception as e:  # noqa: BLE001 - best effort by design, like ctx.guarded
         print(f"warning: feedback recording failed: {type(e).__name__}: {e}", file=sys.stderr)
 

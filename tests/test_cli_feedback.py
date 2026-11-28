@@ -304,3 +304,26 @@ def test_every_answer_is_refused_in_an_unattended_run(tmp_path, choice):
     code, out = call(replace(ctx, env={"CODE_CHECK_HEADLESS": "1"}), "feedback", "answer", "--id", fp, "--choice", choice)
     assert code != 0 and "unattended" in out["error"]
     assert call(ctx, "feedback", "pending", "--interactive")[1]["ask"] is True  # nothing was recorded, nothing was lost
+
+
+def test_signal_context_is_shown_in_the_draft_and_does_not_split_repeats(tmp_path):
+    ctx = ctx_for(tmp_path)
+    args = ["feedback", "signal", "--kind", "attempt-exhausted", "--source", "babysit-pr", "--id", "pr=5"]
+    _code, first = call(ctx, *args, "--context", "skill=babysit-pr")
+    _code, again = call(ctx, *args, "--context", "skill=address-comments")
+    assert again["fingerprint"] == first["fingerprint"] and again["count"] == 2
+    body = Path(first["draft"]).read_text()
+    assert "Context:" in body and "- skill: babysit-pr" in body and "- platform:" in body and "- python:" in body
+    assert call(ctx, *args, "--context", "no equals")[0] != 0
+    assert call(ctx, *args, "--context", "skill=two words")[0] != 0
+
+
+def test_answering_a_draft_removes_its_local_evidence(tmp_path):
+    from codecheck.commands.feedback import record
+
+    ctx = ctx_for(tmp_path)
+    res = record(ctx, "attempt-exhausted", "babysit-pr", {"pr": "5"}, evidence={"run_id": "abc", "token": "ghp_" + "a" * 30})
+    evidence = Path(res["draft"]).with_suffix(".evidence.json")
+    assert evidence.exists() and "ghp_" not in evidence.read_text() and "evidence.json" in Path(res["draft"]).read_text()
+    assert call(ctx, "feedback", "answer", "--id", res["fingerprint"], "--choice", "decline")[0] == 0
+    assert not evidence.exists() and not Path(res["draft"]).exists()

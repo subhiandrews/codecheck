@@ -38,6 +38,7 @@ class FeedbackStore:
                 "detail": signal.detail, "judged": signal.judged, "count": 0, "first_seen": self._stamp()})
             e["count"] += 1
             e["last_seen"] = self._stamp()
+            e["context"] = signal.context  # the latest sighting: it is the freshest picture of the failure
             e["judged"] = bool(e["judged"] and signal.judged)  # one deterministic sighting makes it deterministic
             pending[signal.fingerprint] = e
             cur["pending"] = pending

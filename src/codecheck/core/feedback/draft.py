@@ -1,5 +1,6 @@
 """The scratch draft: a scrubbed, size-capped markdown file the user reads (and may edit) before anything is filed."""
 
+import json
 import os
 from collections.abc import Mapping
 from pathlib import Path
@@ -13,7 +14,8 @@ MARKER = "<!-- feedback-fingerprint: {} -->"
 MAX_TITLE = 120
 
 
-def render(m: Manifest, kind: str, source: str, fingerprint: str, detail: Mapping, *, judged: bool) -> tuple[str, str]:
+def render(m: Manifest, kind: str, source: str, fingerprint: str, detail: Mapping, *, judged: bool,
+           context: Mapping | None = None, evidence: bool = False) -> tuple[str, str]:
     title = scrub_text(f"[{m.product}] {m.title_for(kind)}")[:MAX_TITLE]
     marker = MARKER.format(fingerprint)
     lines = [
@@ -24,6 +26,10 @@ def render(m: Manifest, kind: str, source: str, fingerprint: str, detail: Mappin
         lines.append("- Noticed by the model, not by a detector")
     for key in sorted(detail):
         lines.append(f"- {key}: {detail[key]}")
+    if context:
+        lines += ["", "Context:"] + [f"- {key}: {context[key]}" for key in sorted(context)]
+    if evidence:
+        lines += ["", f"A fuller local snapshot (not filed) is kept beside this draft as `{fingerprint}.evidence.json`."]
     lines += ["", "What I expected, and what happened instead (edit this before filing):", ""]
     head = scrub_text("\n".join(lines))
     room = max(m.max_body_chars - len(marker) - 1, 0)
@@ -36,6 +42,21 @@ def write_draft(directory: Path, fingerprint: str, title: str, body: str) -> Pat
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)  # never through a planted symlink
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(f"# {title}\n\n{body}\n")
+    os.chmod(path, 0o600)
+    return path
+
+
+def evidence_path(directory: Path, fingerprint: str) -> Path:
+    return Path(directory) / f"{fingerprint}.evidence.json"
+
+
+def write_evidence(directory: Path, fingerprint: str, data: Mapping) -> Path:
+    """A local-only snapshot of what the run knew when the signal fired: run directories are cleaned up, this stays until the draft is answered."""
+    ensure_private_dir(Path(directory))
+    path = evidence_path(directory, fingerprint)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(scrub_text(json.dumps(data, indent=2, sort_keys=True, default=str)))
     os.chmod(path, 0o600)
     return path
 
