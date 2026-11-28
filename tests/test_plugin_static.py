@@ -570,3 +570,15 @@ def test_address_comments_merges_base_first_and_owns_ci_fixing():
             assert cmd in text
         babysit = (REPO / root / "babysit-pr/SKILL.md").read_text()
         assert "rerun-check" not in babysit and "check-log" not in babysit
+
+
+@pytest.mark.parametrize("name", ["review-pr", "review-local"])
+def test_review_skills_wait_for_every_reviewer_before_ingest(name):
+    """#137: the Agent calls return at once, so a skill that ingests right after dispatch reports a slow reviewer missing and runs it twice."""
+    text = (REPO / f"skills/{name}/SKILL.md").read_text()
+    dispatch = next(line for line in text.splitlines() if line.startswith("3. "))
+    assert "wait until every reviewer you dispatched has reported back" in dispatch and "before step 4" in dispatch
+    retry = next(line for line in text.splitlines() if line.startswith("4. "))
+    assert retry.index("dispatch each of them once more") < retry.index("wait until they have all reported back") < retry.index("` again.")
+    aggregator = next(line for line in text.splitlines() if line.startswith("5. "))
+    assert "Wait until it has reported back before step 6." in aggregator

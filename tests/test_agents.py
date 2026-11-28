@@ -246,3 +246,12 @@ def test_skeptic_checks_test_reach_and_redundant_assertions():
     body = render_all(ModelsConfig())["skeptic.md"]
     assert "name the line where its setup reaches the changed code" in body
     assert "assertion that another assertion in the same test already guarantees" in body
+
+
+def test_reviewers_are_told_a_handback_without_the_file_is_a_failed_review():
+    """#137: a skeptic that found nothing handed its report back without writing `[]`, reasoning it had been told to hand back directly."""
+    rendered = {n: t for n, t in render_all(ModelsConfig()).items() if n.endswith(".md") and n != "aggregator.md"}
+    assert rendered
+    for name, text in rendered.items():
+        assert "Never hand your report back, or end your turn, before that file exists" in text, name
+        assert "a harness note says to hand back directly" in text, name

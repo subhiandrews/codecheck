@@ -2,6 +2,12 @@
 
 User-visible changes per release, newest first. Earlier releases: `git log`. The top entry must match `VERSION` (`tests/test_changelog.py`).
 
+## [1.8.2]
+
+### Fixed
+- `review-pr` and `review-local` wait for every dispatched reviewer (and the retry and the aggregator) to report back before the next step; the Agent calls return at once, so a slow reviewer was reported missing and run twice.
+- Reviewer prompts forbid handing a report back before the findings file exists, even when nothing was found (a skeptic did exactly that, reasoning it was told to hand back directly).
+
 ## [1.8.1]
 
 ### Changed
