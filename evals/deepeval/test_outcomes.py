@@ -397,3 +397,15 @@ def test_a_comment_with_no_line_is_not_guessed_to_be_near():
 def test_the_summary_says_when_a_human_was_first():
     out = run({"posted_on": "x", "prs": [ENTRY]}, _gh(replies=[_earlier()]))
     assert any("human first" in line for line in summary(out))
+
+
+def test_a_human_reply_to_our_own_earlier_comment_is_not_first():
+    ours = _earlier(id=50, user={"login": "me", "type": "User"}, created_at="2026-11-22T10:00:00Z")
+    reply = _earlier(id=51, in_reply_to_id=50, created_at="2026-11-23T10:00:00Z")
+    assert "human_first" not in collect(ENTRY, _gh(replies=[ours, reply]), "me")["findings"][0]
+
+
+def test_a_reply_inside_a_humans_thread_still_counts():
+    root = _earlier(id=60, created_at="2026-11-22T10:00:00Z")
+    reply = _earlier(id=61, in_reply_to_id=60, created_at="2026-11-23T10:00:00Z", user={"login": "other", "type": "User"})
+    assert collect(ENTRY, _gh(replies=[root, reply]), "me")["findings"][0]["human_first"]["by"] == "maint"

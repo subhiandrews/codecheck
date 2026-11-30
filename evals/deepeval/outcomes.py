@@ -162,13 +162,14 @@ def _human(user: dict | None, me: str) -> bool:
 def human_first(everything: list[dict], path: str, line: int, posted_at: str, me: str, near: int) -> dict | None:
     """The earliest person's inline comment on this file, made before our review, within `near` lines of the cited line.
 
-    A finding someone raised first is recall evidence only: whatever the author then does is not our doing, so it must
-    not count as the review's value. Location only, like every match here; a person reads both comments.
+    A person's reply to one of our own earlier comments is not a first mention. See the module docstring for why.
     """
+    ours = {r["id"] for r in everything if (r.get("user") or {}).get("login") == me}
     best = None
     for r in everything:
         at = r.get("line") if r.get("original_line") is None else r.get("original_line")
         if (r.get("path") != path or not at or not line or not _human(r.get("user"), me)
+                or r.get("in_reply_to_id") in ours
                 or r.get("created_at", "") >= posted_at or abs(at - line) > near):
             continue
         if best is None or r["created_at"] < best["created_at"]:
