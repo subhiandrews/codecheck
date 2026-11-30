@@ -82,7 +82,7 @@ def resolve_scope(ctx, rev: str | None, default_merge_base: str) -> tuple[str, d
         return default_merge_base, None
     if not git.is_ancestor(default_merge_base, merge_base):
         raise CodeCheckError(f"--from {rev}: older than where this branch left the base, so it is not a narrower review; leave --from out")
-    return merge_base, {"from": rev, "merge_base": merge_base, "warning": warning}
+    return merge_base, {"from": rev, "ref": ref, "merge_base": merge_base, "warning": warning}
 
 
 def scoped_key(key: str, scope: dict | None) -> str:

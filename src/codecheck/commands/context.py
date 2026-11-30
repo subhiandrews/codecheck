@@ -59,7 +59,8 @@ SCOPE_FILE = "scope.md"
 
 
 def _scope_text(scope: dict) -> str:
-    return (f"# Scoped review\n\nThis review covers only the changes since `{scope['from']}` (commit `{scope['merge_base'][:12]}`). "
+    named = f"`{scope['from']}`" if scope["ref"] == scope["from"] else f"`{scope['from']}` (read as `{scope['ref']}`)"
+    return (f"# Scoped review\n\nThis review covers only the changes since {named} (commit `{scope['merge_base'][:12]}`). "
             "`diff.patch` and the per-file patches hold just those changes; the rest of the branch was reviewed before. "
             "Read the surrounding code under `root` as usual, and report a Critical or Warning problem wherever the change causes it, "
             "including code it did not edit. Report Suggestions only on lines the patches add.\n")

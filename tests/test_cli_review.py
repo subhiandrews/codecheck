@@ -1093,6 +1093,17 @@ def test_context_from_narrows_the_diff_and_writes_a_scope_file(tmp_path):
     assert [f["path"] for f in meta["files"]] == ["new.py"]
     assert out["run_files"] == ["scope.md"] and meta["scope"]["from"] == early
     assert early[:12] in (Path(out["run_dir"]) / "scope.md").read_text()
+    assert meta["scope"]["ref"] == early and "read as" not in (Path(out["run_dir"]) / "scope.md").read_text()
+
+
+def test_scope_records_the_ref_a_branch_name_resolved_to(tmp_path):
+    ctx, clone, early = _scoped_branch(tmp_path)
+    sh(clone, "branch", "mid", early)
+    sh(clone, "push", "-q", "origin", "mid")
+    _, out = call(ctx, "context", "--mode", "local", "--from", "mid")
+    meta = json.loads((Path(out["run_dir"]) / "context.json").read_text())
+    assert meta["scope"]["ref"] == "origin/mid"
+    assert "`mid` (read as `origin/mid`)" in (Path(out["run_dir"]) / "scope.md").read_text()
 
 
 def test_context_from_the_base_is_the_default_review(tmp_path):
