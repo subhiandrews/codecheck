@@ -1,6 +1,13 @@
 import shutil
 
-from codecheck.commands._common import first_line, local_key, safe_repo, write_json
+from codecheck.commands._common import (
+    first_line,
+    local_key,
+    resolve_scope,
+    safe_repo,
+    scoped_key,
+    write_json,
+)
 from codecheck.config import expand_path, model_for
 from codecheck.core.chunk import chunk_files
 from codecheck.core.diffmap import parse_diff
@@ -30,6 +37,8 @@ def add_arguments(p) -> None:
     p.add_argument("--performance", action="store_true", help="include the performance reviewer")
     p.add_argument("--full", action="store_true", help="every reviewer, security and performance included; no routing")
     p.add_argument("--with-replies", action="store_true", help="accepted for compatibility; PR mode always writes existing-comments.md")
+    p.add_argument("--from", dest="from_rev", metavar="REV", default=None,
+                   help="local mode: review only the changes since REV (a ref, SHA or branch name); without it, the whole branch against the base")
     p.add_argument("--skill", default=None, help="recorded in shadow data")
 
 
@@ -46,6 +55,14 @@ def run(args, ctx) -> dict:
 
 
 SEED_MAX_BYTES = 200_000
+SCOPE_FILE = "scope.md"
+
+
+def _scope_text(scope: dict) -> str:
+    return (f"# Scoped review\n\nThis review covers only the changes since `{scope['from']}` (commit `{scope['merge_base'][:12]}`). "
+            "`diff.patch` and the per-file patches hold just those changes; the rest of the branch was reviewed before. "
+            "Read the surrounding code under `root` as usual, and report a Critical or Warning problem wherever the change causes it, "
+            "including code it did not edit. Report Suggestions only on lines the patches add.\n")
 
 
 def _seed_existing(run_dir, path: str) -> dict:
@@ -79,6 +96,8 @@ def _build(args, ctx, run_id, run_dir) -> dict:
     cfg = ctx.config
     if args.with_replies and args.mode != "pr":
         raise CodeCheckError("--with-replies requires --mode pr")
+    if args.from_rev is not None and args.mode != "local":
+        raise CodeCheckError("--from requires --mode local")
     replies = None
     round_info = None
     existing_comments = None
@@ -89,12 +108,15 @@ def _build(args, ctx, run_id, run_dir) -> dict:
 
     if args.mode == "local":
         sync = sync_base(ctx.git, cfg.remote, cfg.base_branch)
-        merge_base = ctx.git.merge_base(sync.base_ref, "HEAD")
+        merge_base, scope = resolve_scope(ctx, args.from_rev, ctx.git.merge_base(sync.base_ref, "HEAD"))
         diff = ctx.git.local_diff(merge_base)
         head = ctx.git.head_sha()
         root = ctx.git.toplevel()
         meta.update(root=str(root), head_sha=head, pr=None, repo=safe_repo(ctx), title=None, description=None,
-                    fingerprint=local_fingerprint(merge_base, head, diff), local_key=local_key(ctx), worktree=False)
+                    fingerprint=local_fingerprint(merge_base, head, diff), local_key=scoped_key(local_key(ctx), scope), worktree=False,
+                    scope=scope)
+        if scope:
+            (run_dir / SCOPE_FILE).write_text(_scope_text(scope), encoding="utf-8")
         if cfg.review.seed_comments:
             try:
                 existing_comments = _seed_existing(run_dir, cfg.review.seed_comments)
@@ -155,7 +177,8 @@ def _build(args, ctx, run_id, run_dir) -> dict:
         (run_dir / CONTEXT_FILE).write_text(project.text, encoding="utf-8")
     meta["guidance"] = guidance.to_meta() if guidance else None
     meta["project_context"] = project.to_meta() if project else None
-    meta["run_files"] = [n for n in ("CODE_CHECK.md", CONTEXT_FILE, "existing-comments.md") if (run_dir / n).is_file()]
+    base_warning = " ".join(w for w in (sync.warning, (meta.get("scope") or {}).get("warning")) if w) or None
+    meta["run_files"] = [n for n in ("CODE_CHECK.md", CONTEXT_FILE, "existing-comments.md", SCOPE_FILE) if (run_dir / n).is_file()]
     meta["replies"] = replies
     meta["round"] = round_info
     meta["existing_comments"] = existing_comments
@@ -206,14 +229,14 @@ def _build(args, ctx, run_id, run_dir) -> dict:
         models["deep-reviewer"] = model_for(cfg.models, "deep")
     chunks = chunk_files({f["path"]: f["chars"] for f in files}, max_files=cfg.review.max_files,
                          max_chars=cfg.review.max_chunk_chars)
-    meta.update(base_ref=sync.base_ref, base_warning=sync.warning, files=files, chunks=chunks, models=models,
+    meta.update(base_ref=sync.base_ref, base_warning=base_warning, files=files, chunks=chunks, models=models,
                 panel={"members": list(panel.members), "languages": languages, "notes": list(panel.notes),
                 "routing": list(reasons), "full": full})
     write_json(run_dir / "context.json", meta)
     if ctx.shadow is not None:
         ctx.guarded(record_run, ctx.shadow, meta, diff, cfg)
     out = {"run_id": run_id, "run_dir": str(run_dir), "root": meta["root"], "mode": args.mode,
-            "base_ref": sync.base_ref, "base_warning": sync.warning, "files": len(files), "chunks": chunks, "panel": meta["panel"],
+            "base_ref": sync.base_ref, "base_warning": base_warning, "files": len(files), "chunks": chunks, "panel": meta["panel"],
             "guidance": meta["guidance"], "project_context": meta["project_context"], "run_files": meta["run_files"], "replies": replies, "existing_comments": existing_comments,
             "existing_comments_error": existing_comments_error}
     if handoff:

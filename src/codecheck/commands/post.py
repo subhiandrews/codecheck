@@ -16,7 +16,7 @@ from codecheck.core.render import (
     render_local,
     summary_body,
 )
-from codecheck.core.rounds import hold_back
+from codecheck.core.rounds import changed_lines, hold_back
 from codecheck.errors import CodeCheckError, ProviderError
 from codecheck.models import ReviewComment, comment_is_ours, same_pr_author
 from codecheck.shadow.recorder import record_post
@@ -63,20 +63,27 @@ def run(args, ctx) -> dict:
     findings, errors = check_finding_paths(findings, errors, meta["root"], "aggregator")
     if errors:
         raise CodeCheckError("aggregator output invalid: " + "; ".join(errors[:5]))
-    diff_files = parse_diff((run_dir / "diff.patch").read_text(encoding="utf-8"))
+    diff_text = (run_dir / "diff.patch").read_text(encoding="utf-8")
+    diff_files = parse_diff(diff_text)
     findings = finalize_findings(findings, diff_files)
     failed = sorted([*ingest["missing"], *ingest["invalid"]])
     incomplete = bool(ingest["incomplete"])
 
     if meta["mode"] == "local":
         seen = set(ctx.state.get(f"seen:{meta['local_key']}", []))
+        held: list = []
+        if meta.get("scope"):  # a scoped run keeps Critical and Warning anywhere, and suggestions only on the lines it changed
+            findings, held = hold_back(findings, {"scoped": True, "changed": changed_lines(diff_text)}, 0)
         new = [f for f in findings if finding_id(f) not in seen]
         ctx.state.set(f"seen:{meta['local_key']}", sorted({finding_id(f) for f in findings}))
         if not incomplete:
             ctx.state.set(meta["local_key"], meta["fingerprint"])
         unchanged = len(findings) - len(new)
-        return {"mode": "local", "new_count": len(new), "unchanged_count": unchanged, "incomplete": incomplete,
-                "failed_reviewers": failed, "text": render_local(new, unchanged, meta.get("base_warning"))}
+        out = {"mode": "local", "new_count": len(new), "unchanged_count": unchanged, "incomplete": incomplete,
+               "failed_reviewers": failed, "text": render_local(new, unchanged, meta.get("base_warning"))}
+        if meta.get("scope"):
+            out["held_back"] = len(held)
+        return out
 
     ref = ctx.parse_ref(meta["pr"])
     pr = ctx.provider.get_pr(ref)

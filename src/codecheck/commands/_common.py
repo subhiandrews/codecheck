@@ -1,11 +1,16 @@
 import json
+import re
 import sys
 from pathlib import Path
 
 from codecheck.core.paths import check_finding_paths, contained, finding_items  # noqa: F401 - re-exported
 from codecheck.core.precheck import approved_by, fetch_activity
-from codecheck.errors import CodeCheckError
+from codecheck.errors import CodeCheckError, SyncError
 from codecheck.vcs.git import Git
+from codecheck.vcs.sync import sync_base
+
+_SHA = re.compile(r"[0-9a-fA-F]{7,40}")
+_BRANCH = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._-]*")
 
 
 def read_json(path: Path):
@@ -46,6 +51,43 @@ def note_feedback(ctx, kind: str, source: str, *, context: dict | None = None, e
 
 def local_key(ctx) -> str:
     return f"local:{ctx.git.toplevel()}:{ctx.git.current_branch()}"
+
+
+def resolve_scope(ctx, rev: str | None, default_merge_base: str) -> tuple[str, dict | None]:
+    """The merge base a local run diffs from, and the scope record when `--from <rev>` narrows it.
+
+    A SHA, `HEAD~n` or any other expression is used as given. Only a plain branch name (letters, digits, `.`, `_`, `-`)
+    goes through `sync_base`, so it means the freshly fetched remote branch and nothing refspec-shaped reaches `git fetch`.
+    When that fetch fails the local ref is used if there is one, and the record carries a `warning`.
+    `--from` naming the base itself narrows nothing, so it returns no scope."""
+    if rev is None:
+        return default_merge_base, None
+    git, cfg = ctx.git, ctx.config
+    if not rev or rev.startswith("-"):
+        raise CodeCheckError(f"--from needs a revision, not {rev!r}")
+    ref, warning = rev, None
+    if _BRANCH.fullmatch(rev) and rev != "HEAD" and not _SHA.fullmatch(rev):
+        try:
+            synced = sync_base(git, cfg.remote, rev)
+            if synced.fresh or not git.ref_exists(rev):
+                ref, warning = synced.base_ref, synced.warning
+            else:
+                warning = f"fetch of {synced.base_ref} failed; using the local {rev}"
+        except SyncError:
+            pass  # not a remote branch: a tag or a local ref
+    if not git.ref_exists(ref):
+        raise CodeCheckError(f"--from {rev}: no such revision")
+    merge_base = git.merge_base(ref, "HEAD")
+    if merge_base == default_merge_base:
+        return default_merge_base, None
+    if not git.is_ancestor(default_merge_base, merge_base):
+        raise CodeCheckError(f"--from {rev}: older than where this branch left the base, so it is not a narrower review; leave --from out")
+    return merge_base, {"from": rev, "merge_base": merge_base, "warning": warning}
+
+
+def scoped_key(key: str, scope: dict | None) -> str:
+    """The state key of a local run: a scoped run keeps its own, so it never makes the default review look unchanged."""
+    return key if scope is None else f"{key}:from:{scope['merge_base'][:12]}"
 
 
 def safe_repo(ctx) -> str:
