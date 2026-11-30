@@ -170,7 +170,7 @@ def human_first(everything: list[dict], path: str, line: int, posted_at: str, me
         at = r.get("line") if r.get("original_line") is None else r.get("original_line")
         if (r.get("path") != path or not at or not line or not _human(r.get("user"), me)
                 or r.get("in_reply_to_id") in ours
-                or r.get("created_at", "") >= posted_at or abs(at - line) > near):
+                or not r.get("created_at") or r["created_at"] >= posted_at or abs(at - line) > near):
             continue
         if best is None or r["created_at"] < best["created_at"]:
             best = r

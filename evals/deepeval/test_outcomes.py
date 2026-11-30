@@ -406,6 +406,13 @@ def test_a_human_reply_to_our_own_earlier_comment_is_not_first():
 
 
 def test_a_reply_inside_a_humans_thread_still_counts():
-    root = _earlier(id=60, created_at="2026-11-22T10:00:00Z")
+    root = _earlier(id=60, path="b.py", created_at="2026-11-22T10:00:00Z")  # out of range, so only the reply can qualify
     reply = _earlier(id=61, in_reply_to_id=60, created_at="2026-11-23T10:00:00Z", user={"login": "other", "type": "User"})
-    assert collect(ENTRY, _gh(replies=[root, reply]), "me")["findings"][0]["human_first"]["by"] == "maint"
+    assert collect(ENTRY, _gh(replies=[root, reply]), "me")["findings"][0]["human_first"]["by"] == "other"
+
+
+def test_a_comment_without_created_at_is_skipped_not_fatal():
+    odd = _earlier(id=70)
+    del odd["created_at"]
+    f = collect(ENTRY, _gh(replies=[odd, _earlier(id=71)]), "me")["findings"][0]
+    assert f["human_first"]["by"] == "maint"
