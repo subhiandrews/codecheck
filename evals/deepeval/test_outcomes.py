@@ -365,3 +365,35 @@ def test_null_line_on_the_review_listing_falls_back_to_the_pr_listing():
 def test_bad_repo_name_is_refused():
     with pytest.raises(ValueError, match="bad repo"):
         collect({**ENTRY, "repo": "--flag/x"}, _gh(), "me")
+
+
+def _earlier(**kw):
+    base = {"id": 9, "path": "a.py", "line": 12, "original_line": 12, "user": {"login": "maint", "type": "User"},
+            "created_at": "2026-11-23T10:00:00Z", "body": "same question"}
+    return {**base, **kw}
+
+
+def test_a_human_comment_before_our_review_near_the_cited_line_marks_the_finding_human_first():
+    f = collect(ENTRY, _gh(replies=[_earlier()]), "me")["findings"][0]
+    assert f["human_first"] == {"by": "maint", "line": 12}
+
+
+@pytest.mark.parametrize("kw", [
+    {"created_at": "2026-11-25T10:00:00Z"},           # after our review: a reply or a later remark, not first
+    {"path": "b.py"},                                  # another file
+    {"original_line": 80, "line": 80},                 # far from the cited line
+    {"user": {"login": "me", "type": "User"}},         # our own earlier comment
+    {"user": {"login": "ci", "type": "Bot"}},          # a bot
+])
+def test_only_a_nearby_earlier_human_comment_counts_as_first(kw):
+    assert "human_first" not in collect(ENTRY, _gh(replies=[_earlier(**kw)]), "me")["findings"][0]
+
+
+def test_a_comment_with_no_line_is_not_guessed_to_be_near():
+    f = collect(ENTRY, _gh(replies=[_earlier(line=None, original_line=None)]), "me")["findings"][0]
+    assert "human_first" not in f
+
+
+def test_the_summary_says_when_a_human_was_first():
+    out = run({"posted_on": "x", "prs": [ENTRY]}, _gh(replies=[_earlier()]))
+    assert any("human first" in line for line in summary(out))

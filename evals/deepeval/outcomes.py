@@ -11,6 +11,8 @@ we reviewed and the head now. Each inline finding gets one signal:
 
 A signal is a candidate only: an author's reply is not evidence that the code changed, so a person reads the diff
 before any label is written. A mention of us is reported once per PR (`mentions_us`), never counted as a reply.
+`human_first` marks a finding that a person's inline comment on the same file, within NEAR lines, predates (made before
+our review): such a finding is recall evidence only, never value the review added, so keep it out of independent labels.
 `replied_unverified` / `unverified` mean the cited line or the file's patch was unavailable, or the compare hit
 GitHub's 300-file cap or the head no longer descends from the reviewed commit (`diverged`) and the file's text at the
 two commits could not be read either. When the compare is unusable that way the cited file is diffed at the two commits
@@ -157,6 +159,23 @@ def _human(user: dict | None, me: str) -> bool:
     return bool(user) and user.get("login") != me and user.get("type") != "Bot"
 
 
+def human_first(everything: list[dict], path: str, line: int, posted_at: str, me: str, near: int) -> dict | None:
+    """The earliest person's inline comment on this file, made before our review, within `near` lines of the cited line.
+
+    A finding someone raised first is recall evidence only: whatever the author then does is not our doing, so it must
+    not count as the review's value. Location only, like every match here; a person reads both comments.
+    """
+    best = None
+    for r in everything:
+        at = r.get("line") if r.get("original_line") is None else r.get("original_line")
+        if (r.get("path") != path or not at or not line or not _human(r.get("user"), me)
+                or r.get("created_at", "") >= posted_at or abs(at - line) > near):
+            continue
+        if best is None or r["created_at"] < best["created_at"]:
+            best = r
+    return {"by": best["user"]["login"], "line": best.get("original_line") or best["line"]} if best else None
+
+
 def collect(entry: dict, gh: Gh, me: str, near: int = NEAR) -> dict:
     repo, pr, rid = entry["repo"], int(entry["pr"]), int(entry["review_id"])
     if not REPO_RE.match(repo):
@@ -203,6 +222,7 @@ def collect(entry: dict, gh: Gh, me: str, near: int = NEAR) -> dict:
             if fallback != "unknown":
                 change, via = fallback, "contents"
         severity = KIND_RE.match(c.get("body") or "")
+        first = human_first(everything, c["path"], line, posted_at, me, near)
         findings.append({
             "comment_id": c["id"], "path": c["path"], "line": line,
             "kind": severity.group(1) if severity else "",
@@ -210,6 +230,7 @@ def collect(entry: dict, gh: Gh, me: str, near: int = NEAR) -> dict:
             "code": change, "file_delta": sizes.get(c["path"], "+0/-0"),
             "signal": signal(bool(replies), change),
             **({"via": via, "approximate": True} if via else {}),
+            **({"human_first": first} if first else {}),
         })
     return {
         "repo": repo, "pr": pr, "review_id": rid, "reviewed_head": reviewed, "head": head,
@@ -250,7 +271,8 @@ def summary(result: dict) -> list[str]:
         for f in p["findings"]:
             lines.append(f"{p['repo']}#{p['pr']} {f['path']}:{f['line']} {f['kind'] or '-'}: {f['signal']} "
                          f"(replies {f['replies']}, reactions {f['reactions']}, code {f['code']} {f['file_delta']}, "
-                         f"pr {p['state']})" + (" via contents (approximate)" if f.get("via") else ""))
+                         f"pr {p['state']})" + (" via contents (approximate)" if f.get("via") else "")
+                         + (f" human first ({f['human_first']['by']} at line {f['human_first']['line']})" if f.get("human_first") else ""))
     return lines
 
 

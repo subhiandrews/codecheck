@@ -1,0 +1,240 @@
+{
+  "version": 1,
+  "case_id": "prometheus-prometheus-20540-9e02db66",
+  "repo": "prometheus/prometheus",
+  "pr": 20540,
+  "head_sha": "9e02db66b8919c9ad8e082a5d237c7f66ea8e400",
+  "diff": "diff --git a/storage/remote/otlptranslator/prometheusremotewrite/helper.go b/storage/remote/otlptranslator/prometheusremotewrite/helper.go\nindex 7c905948f..b5eee1e86 100644\n--- a/storage/remote/otlptranslator/prometheusremotewrite/helper.go\n+++ b/storage/remote/otlptranslator/prometheusremotewrite/helper.go\n@@ -62,6 +62,58 @@ const (\n \tdefaultLookbackDelta = 5 * time.Minute\n )\n \n+// ErrInvalidLabels is returned when OTLP attributes do not form a valid\n+// Prometheus label set. It is wrapped in the error returned by FromMetrics so\n+// that callers can tell input that no retry can make acceptable apart from a\n+// server-side failure.\n+var ErrInvalidLabels = errors.New(\"invalid labels\")\n+\n+// validateLabelName returns an error if name cannot be stored as a label name.\n+// Only names that bypass buildLabelName need this, the sanitized ones are valid\n+// by construction.\n+func validateLabelName(name string) error {\n+\tif !model.UTF8Validation.IsValidLabelName(name) {\n+\t\treturn fmt.Errorf(\"%w: invalid label name %q\", ErrInvalidLabels, name)\n+\t}\n+\treturn nil\n+}\n+\n+// validateLabelValue returns an error if value cannot be stored as the value of\n+// the label name. No path in this package sanitizes values, so every value that\n+// reaches the builder has to be checked. The value of __name__ is checked with\n+// validateMetricName instead, and only where the final name is set: a __name__\n+// attribute is always overwritten by the metric name, so applying the metric\n+// name rules to the attribute value would reject input that produces a valid\n+// series.\n+func validateLabelValue(name, value string) error {\n+\tif !model.LabelValue(value).IsValid() {\n+\t\treturn fmt.Errorf(\"%w: invalid value %q for label %q\", ErrInvalidLabels, value, name)\n+\t}\n+\treturn nil\n+}\n+\n+// validateMetricName returns an error if name cannot be stored as the value of\n+// the __name__ label.\n+func validateMetricName(name string) error {\n+\tif !model.UTF8Validation.IsValidMetricName(name) {\n+\t\treturn fmt.Errorf(\"%w: invalid metric name %q\", ErrInvalidLabels, name)\n+\t}\n+\treturn nil\n+}\n+\n+// validateLabels returns an error if ls cannot be part of the label set of a\n+// series. It is meant for label sets that are built once per resource or per\n+// scope, where the cost of walking the whole set is spread over the datapoints\n+// they are merged into.\n+func validateLabels(ls labels.Labels) error {\n+\treturn ls.Validate(func(l labels.Label) error {\n+\t\tif err := validateLabelName(l.Name); err != nil {\n+\t\t\treturn err\n+\t\t}\n+\t\treturn validateLabelValue(l.Name, l.Value)\n+\t})\n+}\n+\n // reservedLabelNames contains label names that should be filtered from\n // OTLP attributes because they are set separately (via extras parameter).\n // Allowing these through could create duplicate labels.\n@@ -92,12 +144,35 @@ func (c *PrometheusConverter) createAttributes(\n \n \t// XXX: Should we always drop service namespace/service name/service instance ID from the labels\n \t// (as they get mapped to other Prometheus labels)?\n+\tvar attrErr error\n \tattributes.Range(func(key string, value pcommon.Value) bool {\n-\t\tif !slices.Contains(ignoreAttrs, key) {\n-\t\t\tc.scratchBuilder.Add(key, value.AsString())\n+\t\tif slices.Contains(ignoreAttrs, key) {\n+\t\t\treturn true\n+\t\t}\n+\t\t// When UTF-8 is allowed the key becomes the label name unchanged,\n+\t\t// bypassing buildLabelName below, so it has to be a valid label name\n+\t\t// on its own. A blank one in particular breaks the labels.Labels\n+\t\t// invariants, and panics in Labels.Get with the dedupelabels build\n+\t\t// before this function returns. A blank key is checked here under\n+\t\t// every strategy, because buildLabelName rejects it with an error\n+\t\t// that does not identify the input as the cause, which answers the\n+\t\t// request with 500 rather than 400.\n+\t\tif settings.AllowUTF8 || key == \"\" {\n+\t\t\tif attrErr = validateLabelName(key); attrErr != nil {\n+\t\t\t\treturn false\n+\t\t\t}\n+\t\t}\n+\t\tv := value.AsString()\n+\t\tif attrErr = validateLabelValue(key, v); attrErr != nil {\n+\t\t\treturn false\n \t\t}\n+\t\tc.scratchBuilder.Add(key, v)\n \t\treturn true\n \t})\n+\tif attrErr != nil {\n+\t\treturn labels.EmptyLabels(), attrErr\n+\t}\n+\n \tc.scratchBuilder.Sort()\n \tsortedLabels := c.scratchBuilder.Labels()\n \n@@ -168,7 +243,11 @@ func (c *PrometheusConverter) createAttributes(\n \t\t\tc.builder.Set(model.MetricTypeLabel, strings.ToLower(string(meta.Type)))\n \t\t}\n \t\tif meta.Unit != \"\" {\n-\t\t\tc.builder.Set(model.MetricUnitLabel, unitNamer.Build(meta.Unit))\n+\t\t\tunit := unitNamer.Build(meta.Unit)\n+\t\t\tif err := validateLabelValue(model.MetricUnitLabel, unit); err != nil {\n+\t\t\t\treturn labels.EmptyLabels(), err\n+\t\t\t}\n+\t\t\tc.builder.Set(model.MetricUnitLabel, unit)\n \t\t}\n \t}\n \n@@ -189,6 +268,13 @@ func (c *PrometheusConverter) createAttributes(\n \t\t\t\treturn labels.EmptyLabels(), err\n \t\t\t}\n \t\t}\n+\t\tif name == model.MetricNameLabel {\n+\t\t\tif err := validateMetricName(extras[i+1]); err != nil {\n+\t\t\t\treturn labels.EmptyLabels(), err\n+\t\t\t}\n+\t\t} else if err := validateLabelValue(name, extras[i+1]); err != nil {\n+\t\t\treturn labels.EmptyLabels(), err\n+\t\t}\n \t\tc.builder.Set(name, extras[i+1])\n \t}\n \ndiff --git a/storage/remote/otlptranslator/prometheusremotewrite/helper_test.go b/storage/remote/otlptranslator/prometheusremotewrite/helper_test.go\nindex 392193c0a..bcd686a85 100644\n--- a/storage/remote/otlptranslator/prometheusremotewrite/helper_test.go\n+++ b/storage/remote/otlptranslator/prometheusremotewrite/helper_test.go\n@@ -109,6 +109,29 @@ func TestPrometheusConverter_createAttributes(t *testing.T) {\n \tcollisionWithExtraAttrs.PutStr(\"a.b\", \"1\")\n \tcollisionWithExtraAttrs.PutStr(\"a_b\", \"2\")\n \tcollisionWithExtraAttrs.PutStr(\"unrelated\", \"9\")\n+\t// Attributes that do not form a valid label set.\n+\tutf8Attrs := pcommon.NewMap()\n+\tutf8Attrs.PutStr(\"metric.attr\", \"metric value\")\n+\tutf8Attrs.PutStr(\"h\\u00e9llo\", \"w\\u00f6rld\")\n+\temptyNameAttrs := pcommon.NewMap()\n+\temptyNameAttrs.PutStr(\"\", \"metric value\")\n+\tinvalidNameAttrs := pcommon.NewMap()\n+\tinvalidNameAttrs.PutStr(\"metric\\xff\\xfeattr\", \"metric value\")\n+\tinvalidValueAttrs := pcommon.NewMap()\n+\tinvalidValueAttrs.PutStr(\"metric.attr\", \"metric\\xff\\xfevalue\")\n+\t// A __name__ attribute is always overwritten by the metric name passed in\n+\t// extras, as it is for target_info, so its own value never reaches a series.\n+\tnameAttrs := pcommon.NewMap()\n+\tnameAttrs.PutStr(\"metric-attr\", \"metric value\")\n+\tnameAttrs.PutStr(model.MetricNameLabel, \"\")\n+\tinvalidResource := pcommon.NewResource()\n+\tinvalidResource.Attributes().PutStr(\"service.name\", \"service name\")\n+\tinvalidResource.Attributes().PutStr(\"resource.attr\", \"resource\\xff\\xfevalue\")\n+\tinvalidScope := scope{\n+\t\tname:       \"scope name\",\n+\t\tattributes: pcommon.NewMap(),\n+\t}\n+\tinvalidScope.attributes.PutStr(\"scope.attr\", \"scope\\xff\\xfevalue\")\n \n \ttestCases := []struct {\n \t\tname                                 string\n@@ -122,8 +145,10 @@ func TestPrometheusConverter_createAttributes(t *testing.T) {\n \t\tignoreAttrs                          []string\n \t\tlabelNameUnderscoreSanitization      bool\n \t\tlabelNamePreserveMultipleUnderscores bool\n+\t\tallowUTF8                            bool\n \t\texpectedLabels                       labels.Labels\n \t\texpectedCollisionWarnings            []string\n+\t\texpectedError                        string\n \t}{\n \t\t{\n \t\t\tname:                      \"Successful conversion without resource attribute promotion and without scope promotion\",\n@@ -481,6 +506,62 @@ func TestPrometheusConverter_createAttributes(t *testing.T) {\n \t\t\t\t`OTLP data point attributes \"a.b\", \"a_b\" collide as label \"a_b\" after name sanitization, values are concatenated with ';'`,\n \t\t\t},\n \t\t},\n+\t\t{\n+\t\t\tname:      \"Attribute keys are kept as they are when UTF-8 is allowed\",\n+\t\t\tattrs:     utf8Attrs,\n+\t\t\tallowUTF8: true,\n+\t\t\texpectedLabels: labels.FromStrings(\n+\t\t\t\t\"__name__\", \"test_metric\",\n+\t\t\t\t\"h\\u00e9llo\", \"w\\u00f6rld\",\n+\t\t\t\t\"instance\", \"service ID\",\n+\t\t\t\t\"job\", \"service name\",\n+\t\t\t\t\"metric.attr\", \"metric value\",\n+\t\t\t),\n+\t\t},\n+\t\t{\n+\t\t\tname:          \"Empty attribute key is rejected when UTF-8 is allowed\",\n+\t\t\tattrs:         emptyNameAttrs,\n+\t\t\tallowUTF8:     true,\n+\t\t\texpectedError: `invalid label name \"\"`,\n+\t\t},\n+\t\t{\n+\t\t\tname:          \"Empty attribute key is rejected when UTF-8 is not allowed\",\n+\t\t\tattrs:         emptyNameAttrs,\n+\t\t\texpectedError: `invalid label name \"\"`,\n+\t\t},\n+\t\t{\n+\t\t\tname:  \"Attribute named __name__ is overwritten by the metric name\",\n+\t\t\tattrs: nameAttrs,\n+\t\t\texpectedLabels: labels.FromStrings(\n+\t\t\t\t\"__name__\", \"test_metric\",\n+\t\t\t\t\"instance\", \"service ID\",\n+\t\t\t\t\"job\", \"service name\",\n+\t\t\t\t\"metric_attr\", \"metric value\",\n+\t\t\t),\n+\t\t},\n+\t\t{\n+\t\t\tname:          \"Attribute key that is not valid UTF-8 is rejected when UTF-8 is allowed\",\n+\t\t\tattrs:         invalidNameAttrs,\n+\t\t\tallowUTF8:     true,\n+\t\t\texpectedError: \"invalid label name\",\n+\t\t},\n+\t\t{\n+\t\t\tname:          \"Attribute value that is not valid UTF-8 is rejected\",\n+\t\t\tattrs:         invalidValueAttrs,\n+\t\t\texpectedError: `invalid value \"metric\\xff\\xfevalue\" for label \"metric.attr\"`,\n+\t\t},\n+\t\t{\n+\t\t\tname:                         \"Promoted resource attribute value that is not valid UTF-8 is rejected\",\n+\t\t\tresource:                     invalidResource,\n+\t\t\tpromoteAllResourceAttributes: true,\n+\t\t\texpectedError:                `invalid value \"resource\\xff\\xfevalue\" for label \"resource_attr\"`,\n+\t\t},\n+\t\t{\n+\t\t\tname:          \"Scope attribute value that is not valid UTF-8 is rejected\",\n+\t\t\tscope:         invalidScope,\n+\t\t\tpromoteScope:  true,\n+\t\t\texpectedError: `invalid value \"scope\\xff\\xfevalue\" for label \"otel_scope_scope_attr\"`,\n+\t\t},\n \t}\n \tfor _, tc := range testCases {\n \t\tt.Run(tc.name, func(t *testing.T) {\n@@ -494,6 +575,7 @@ func TestPrometheusConverter_createAttributes(t *testing.T) {\n \t\t\t\tPromoteScopeMetadata:                 tc.promoteScope,\n \t\t\t\tLabelNameUnderscoreSanitization:      tc.labelNameUnderscoreSanitization,\n \t\t\t\tLabelNamePreserveMultipleUnderscores: tc.labelNamePreserveMultipleUnderscores,\n+\t\t\t\tAllowUTF8:                            tc.allowUTF8,\n \t\t\t}\n \t\t\t// Use test case specific resource/attrs if provided, otherwise use defaults\n \t\t\t// Check if tc.resource is initialized (non-zero) by trying to get its attributes\n@@ -509,10 +591,19 @@ func TestPrometheusConverter_createAttributes(t *testing.T) {\n \t\t\t\ttestAttrs = tc.attrs\n \t\t\t}\n \t\t\t// Initialize resource and scope context as FromMetrics would.\n-\t\t\trequire.NoError(t, c.setResourceContext(testResource, settings))\n-\t\t\trequire.NoError(t, c.setScopeContext(tc.scope, settings))\n-\n-\t\t\tlbls, err := c.createAttributes(testAttrs, settings, tc.ignoreAttrs, false, metadata.Metadata{}, model.MetricNameLabel, \"test_metric\")\n+\t\t\tvar lbls labels.Labels\n+\t\t\terr := c.setResourceContext(testResource, settings)\n+\t\t\tif err == nil {\n+\t\t\t\terr = c.setScopeContext(tc.scope, settings)\n+\t\t\t}\n+\t\t\tif err == nil {\n+\t\t\t\tlbls, err = c.createAttributes(testAttrs, settings, tc.ignoreAttrs, false, metadata.Metadata{}, model.MetricNameLabel, \"test_metric\")\n+\t\t\t}\n+\t\t\tif tc.expectedError != \"\" {\n+\t\t\t\trequire.ErrorIs(t, err, ErrInvalidLabels)\n+\t\t\t\trequire.ErrorContains(t, err, tc.expectedError)\n+\t\t\t\treturn\n+\t\t\t}\n \t\t\trequire.NoError(t, err)\n \n \t\t\ttestutil.RequireEqual(t, tc.expectedLabels, lbls)\ndiff --git a/storage/remote/otlptranslator/prometheusremotewrite/metrics_to_prw.go b/storage/remote/otlptranslator/prometheusremotewrite/metrics_to_prw.go\nindex eea7be18b..0a26962e1 100644\n--- a/storage/remote/otlptranslator/prometheusremotewrite/metrics_to_prw.go\n+++ b/storage/remote/otlptranslator/prometheusremotewrite/metrics_to_prw.go\n@@ -23,6 +23,7 @@ import (\n \t\"math\"\n \t\"time\"\n \n+\t\"github.com/prometheus/common/model\"\n \t\"github.com/prometheus/otlptranslator\"\n \t\"go.opentelemetry.io/collector/pdata/pcommon\"\n \t\"go.opentelemetry.io/collector/pdata/pmetric\"\n@@ -503,6 +504,19 @@ func (c *PrometheusConverter) setResourceContext(resource pcommon.Resource, sett\n \t\tc.resourceLabels.instanceLabel = instance.AsString()\n \t}\n \n+\t// These labels are merged into the label set of every datapoint of this\n+\t// resource, and nothing sanitizes the values, so check them once here\n+\t// instead of once per datapoint. The external labels come from the\n+\t// Prometheus configuration, which is validated when it is loaded.\n+\tif err := validateLabelValue(model.JobLabel, c.resourceLabels.jobLabel); err != nil {\n+\t\tc.clearResourceContext()\n+\t\treturn err\n+\t}\n+\tif err := validateLabelValue(model.InstanceLabel, c.resourceLabels.instanceLabel); err != nil {\n+\t\tc.clearResourceContext()\n+\t\treturn err\n+\t}\n+\n \tif settings.PromoteResourceAttributes != nil {\n \t\tc.builder.Reset(labels.EmptyLabels())\n \t\tif err := settings.PromoteResourceAttributes.addPromotedAttributes(c.builder, resourceAttrs, c.buildLabelName); err != nil {\n@@ -510,6 +524,12 @@ func (c *PrometheusConverter) setResourceContext(resource pcommon.Resource, sett\n \t\t\treturn err\n \t\t}\n \t\tc.resourceLabels.promotedLabels = c.builder.Labels()\n+\t\t// Promoted attribute keys keep their original form when UTF-8 is\n+\t\t// allowed, so the names need checking as well as the values.\n+\t\tif err := validateLabels(c.resourceLabels.promotedLabels); err != nil {\n+\t\t\tc.clearResourceContext()\n+\t\t\treturn err\n+\t\t}\n \t}\n \treturn nil\n }\n@@ -545,6 +565,22 @@ func (c *PrometheusConverter) setScopeContext(scope scope, settings Settings) er\n \t}\n \n \tc.scopeLabels.scopeAttrs = c.builder.Labels()\n+\t// As in setResourceContext, these labels end up in every datapoint of this\n+\t// scope, so they are checked once here.\n+\tif err := validateLabels(c.scopeLabels.scopeAttrs); err != nil {\n+\t\tc.scopeLabels = nil\n+\t\treturn err\n+\t}\n+\tfor _, l := range []labels.Label{\n+\t\t{Name: \"otel_scope_name\", Value: scope.name},\n+\t\t{Name: \"otel_scope_version\", Value: scope.version},\n+\t\t{Name: \"otel_scope_schema_url\", Value: scope.schemaURL},\n+\t} {\n+\t\tif err := validateLabelValue(l.Name, l.Value); err != nil {\n+\t\t\tc.scopeLabels = nil\n+\t\t\treturn err\n+\t\t}\n+\t}\n \treturn nil\n }\n \ndiff --git a/storage/remote/write_otlp_handler.go b/storage/remote/write_otlp_handler.go\nindex 77c5c9818..5ed7bfa3b 100644\n--- a/storage/remote/write_otlp_handler.go\n+++ b/storage/remote/write_otlp_handler.go\n@@ -197,6 +197,12 @@ func (h *otlpWriteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {\n \t\t// Indicated an out of order sample is a bad request to prevent retries.\n \t\thttp.Error(w, err.Error(), http.StatusBadRequest)\n \t\treturn\n+\tcase errors.Is(err, otlptranslator.ErrInvalidLabels):\n+\t\t// Attributes that do not form a valid label set are not going to be\n+\t\t// accepted on a retry either, so this is a bad request rather than a\n+\t\t// server error.\n+\t\thttp.Error(w, err.Error(), http.StatusBadRequest)\n+\t\treturn\n \tdefault:\n \t\th.logger.Error(\"Error appending remote write\", \"err\", err.Error())\n \t\thttp.Error(w, err.Error(), http.StatusInternalServerError)\ndiff --git a/storage/remote/write_otlp_handler_test.go b/storage/remote/write_otlp_handler_test.go\nindex ab288a855..5f91633bd 100644\n--- a/storage/remote/write_otlp_handler_test.go\n+++ b/storage/remote/write_otlp_handler_test.go\n@@ -420,6 +420,72 @@ func TestOTLPWriteHandler(t *testing.T) {\n \t\trequire.Len(t, res[0].Exemplars, 2)\n \t})\n \n+\tt.Run(\"attributes that are not a valid label set are rejected as a bad request\", func(t *testing.T) {\n+\t\tfor _, tc := range []struct {\n+\t\t\tname     string\n+\t\t\tstrategy otlptranslator.TranslationStrategyOption\n+\t\t\tkey      string\n+\t\t\tvalue    string\n+\t\t\texpected string\n+\t\t}{\n+\t\t\t{\n+\t\t\t\tname:     \"empty attribute key\",\n+\t\t\t\tstrategy: otlptranslator.NoTranslation,\n+\t\t\t\tkey:      \"\",\n+\t\t\t\tvalue:    \"v\",\n+\t\t\t\texpected: `invalid label name \"\"`,\n+\t\t\t},\n+\t\t\t{\n+\t\t\t\tname:     \"empty attribute key with the default strategy\",\n+\t\t\t\tstrategy: otlptranslator.UnderscoreEscapingWithSuffixes,\n+\t\t\t\tkey:      \"\",\n+\t\t\t\tvalue:    \"v\",\n+\t\t\t\texpected: `invalid label name \"\"`,\n+\t\t\t},\n+\t\t\t{\n+\t\t\t\tname:     \"attribute key that is not valid UTF-8\",\n+\t\t\t\tstrategy: otlptranslator.NoTranslation,\n+\t\t\t\tkey:      \"bad\\xff\\xfename\",\n+\t\t\t\tvalue:    \"v\",\n+\t\t\t\texpected: \"invalid label name\",\n+\t\t\t},\n+\t\t\t{\n+\t\t\t\tname:     \"attribute value that is not valid UTF-8\",\n+\t\t\t\tstrategy: otlptranslator.UnderscoreEscapingWithSuffixes,\n+\t\t\t\tkey:      \"okname\",\n+\t\t\t\tvalue:    \"bad\\xff\\xfevalue\",\n+\t\t\t\texpected: `invalid value \"bad\\xff\\xfevalue\" for label \"okname\"`,\n+\t\t\t},\n+\t\t} {\n+\t\t\tt.Run(tc.name, func(t *testing.T) {\n+\t\t\t\trequest := pmetricotlp.NewExportRequest()\n+\t\t\t\tm := request.Metrics().ResourceMetrics().AppendEmpty().ScopeMetrics().AppendEmpty().Metrics().AppendEmpty()\n+\t\t\t\tm.SetName(\"test_gauge\")\n+\t\t\t\tdp := m.SetEmptyGauge().DataPoints().AppendEmpty()\n+\t\t\t\tdp.SetTimestamp(pcommon.NewTimestampFromTime(ts))\n+\t\t\t\tdp.SetIntValue(1)\n+\t\t\t\tdp.Attributes().PutStr(tc.key, tc.value)\n+\n+\t\t\t\tbuf, err := request.MarshalProto()\n+\t\t\t\trequire.NoError(t, err)\n+\t\t\t\treq, err := http.NewRequest(\"\", \"\", bytes.NewReader(buf))\n+\t\t\t\trequire.NoError(t, err)\n+\t\t\t\treq.Header.Set(\"Content-Type\", \"application/x-protobuf\")\n+\n+\t\t\t\tappendable := teststorage.NewAppendable()\n+\t\t\t\thandler := NewOTLPWriteHandler(slog.New(slog.DiscardHandler), nil, appendable, func() config.Config {\n+\t\t\t\t\treturn config.Config{OTLPConfig: config.OTLPConfig{TranslationStrategy: tc.strategy}}\n+\t\t\t\t}, OTLPOptions{})\n+\t\t\t\trecorder := httptest.NewRecorder()\n+\t\t\t\thandler.ServeHTTP(recorder, req)\n+\n+\t\t\t\trequire.Equal(t, http.StatusBadRequest, recorder.Code)\n+\t\t\t\trequire.Contains(t, recorder.Body.String(), tc.expected)\n+\t\t\t\trequire.Empty(t, appendable.ResultSamples())\n+\t\t\t})\n+\t\t}\n+\t})\n+\n \tt.Run(\"concurrent requests\", func(t *testing.T) {\n \t\thandler, payload := newOTLPWriteHandlerFixture(t)\n \n",
+  "reviewer_outputs": {
+    "architect": [],
+    "doc-skeptic": [
+      {
+        "anchor": "",
+        "category": "docs",
+        "file": "storage/remote/otlptranslator/prometheusremotewrite/helper.go",
+        "line": 75,
+        "message": "The 8-line comment in the attributes.Range callback says the same thing three times: the key bypasses buildLabelName, a blank key panics under dedupelabels, and a blank key is checked under every strategy so the answer is 400. The code shows the condition, so keep only the non-obvious why. The validateLabelValue doc (lines 25-31) also repeats the __name__ explanation that sits next to the extras check.",
+        "reviewers": [
+          "doc-skeptic"
+        ],
+        "severity": "suggestion",
+        "suggestion": "\t\t// With AllowUTF8 the key skips buildLabelName, and a blank key must be rejected before the builder sees it (it panics Labels.Get under dedupelabels)."
+      }
+    ],
+    "lang-go": [
+      {
+        "anchor": "",
+        "category": "validation",
+        "file": "storage/remote/otlptranslator/prometheusremotewrite/helper.go",
+        "line": 515,
+        "message": "Exemplar filtered attributes are added to exemplar labels with no validation. The new checks cover every series label set, but this path (also line 504 for sizing, and 490/496 for trace_id/span_id) still stores invalid UTF-8 values and blank keys unchecked. A blank key here bypasses the blank-key rule, which the PR says panics in Labels.Get under dedupelabels. Only createAttributes is checked, so the invariant is not enforced at one boundary. Fix: run validateLabelName/validateLabelValue over ex.FilteredAttributes() before the Add calls, or route exemplar labels through the same check.",
+        "reviewers": [
+          "lang-go"
+        ],
+        "severity": "warning",
+        "suggestion": "attrs.Range(func(key string, value pcommon.Value) bool { if err := validateLabelName(key); err != nil { ...return error } if err := validateLabelValue(key, value.AsString()); err != nil { ...return error }; ... })"
+      }
+    ],
+    "performance": [],
+    "pragmatist": [],
+    "security": [
+      {
+        "anchor": "",
+        "category": "security",
+        "file": "storage/remote/otlptranslator/prometheusremotewrite/helper.go",
+        "line": 272,
+        "message": "The new __name__ check only covers series whose name goes through `extras`. That means gauges, sums, native histograms and target_info. Classic histograms and summaries set `__name__` (MetricFamilyName plus a suffix) in the unchanged `addLabels` (helper.go:648), and nothing validates it there. Exemplar labels come from FilteredAttributes in `getPromExemplars` (helper.go:515) with no name or value check. So OTLP still has unvalidated routes to storage.",
+        "reviewers": [
+          "security"
+        ],
+        "severity": "warning",
+        "suggestion": "Validate the metric name once per metric, right after `namer.Build` in FromMetrics (metrics_to_prw.go:308), so every series type is covered. Check exemplar keys and values in getPromExemplars with validateLabelName/validateLabelValue. Add a test that sends invalid UTF-8 in a histogram/summary metric name and in an exemplar attribute. Also confirm whether otlptranslator MetricNamer.Build rejects invalid UTF-8 under NoTranslation."
+      }
+    ],
+    "skeptic": [
+      {
+        "anchor": "",
+        "category": "error-handling",
+        "file": "storage/remote/write_otlp_handler.go",
+        "line": 200,
+        "message": "FromMetrics joins errors from all resources/datapoints (metrics_to_prw.go:264,276,285...) and continues. If one datapoint has a bad label and another fails with a retryable error (e.g. a storage/append failure), errors.Is matches ErrInvalidLabels and the whole request gets 400, so the client will not retry the failed valid part and the data is lost. Check for invalid-labels only when no other error is in the joined set, or return 500 when any non-client error is present.",
+        "reviewers": [
+          "skeptic"
+        ],
+        "severity": "warning",
+        "suggestion": ""
+      },
+      {
+        "anchor": "",
+        "category": "error-handling",
+        "file": "storage/remote/otlptranslator/prometheusremotewrite/helper.go",
+        "line": 90,
+        "message": "The error embeds the full offending value with %q (also name at line 76 and metric name at line 99), and errors.Join accumulates one such error per bad datapoint. Both are written unbounded into the HTTP 400 body, so a request with many large invalid values gets a response much larger than the input per item and gives the client an echo channel. Truncate the quoted value or omit it.",
+        "reviewers": [
+          "skeptic"
+        ],
+        "severity": "suggestion",
+        "suggestion": null
+      }
+    ]
+  },
+  "aggregator": {
+    "dropped": [
+      {
+        "file": "storage/remote/write_otlp_handler.go",
+        "line": 200,
+        "message": "A joined error that contains ErrInvalidLabels plus a retryable error returns 400, so the valid part is never retried.",
+        "reason": "not-verified",
+        "reviewers": [
+          "skeptic"
+        ]
+      },
+      {
+        "file": "storage/remote/otlptranslator/prometheusremotewrite/helper.go",
+        "line": 90,
+        "message": "Error echoes the full offending value with %q into the 400 body without a size limit.",
+        "reason": "low-value",
+        "reviewers": [
+          "skeptic"
+        ]
+      },
+      {
+        "file": "storage/remote/otlptranslator/prometheusremotewrite/helper.go",
+        "line": 75,
+        "message": "Comment in the attributes.Range callback repeats itself; shorten it.",
+        "reason": "low-value",
+        "reviewers": [
+          "doc-skeptic"
+        ]
+      }
+    ],
+    "findings": [
+      {
+        "category": "validation",
+        "file": "storage/remote/otlptranslator/prometheusremotewrite/helper.go",
+        "line": 272,
+        "message": "Two routes still store unchecked labels. The new `__name__` check only runs when the name is set through `extras` (gauges, sums, native histograms, target_info). Classic histogram and summary series get `__name__` (MetricFamilyName plus a suffix) from `addLabels` (helper.go:648), which does no check. Exemplar labels are built from `FilteredAttributes()` in `getPromExemplars` (helper.go:515) with no key or value check, so a blank key or a value that is not valid UTF-8 is still stored there.",
+        "rated_because": null,
+        "reviewers": [
+          "security",
+          "lang-go"
+        ],
+        "severity": "warning",
+        "suggestion": "Validate `promName` once per metric right after `namer.Build` in FromMetrics (metrics_to_prw.go:308), so every series type is covered. Run validateLabelName/validateLabelValue on exemplar filtered attributes before `scratchBuilder.Add`. Add tests for a histogram or summary name and an exemplar attribute that are not valid UTF-8."
+      }
+    ]
+  },
+  "expected_posted": [
+    {
+      "file": "storage/remote/otlptranslator/prometheusremotewrite/helper.go",
+      "line": 272,
+      "category": "validation",
+      "severity": "warning",
+      "inline": true
+    }
+  ],
+  "expected_decision": "COMMENT",
+  "labels": [
+    {
+      "id": "458c7527651c",
+      "file": "storage/remote/otlptranslator/prometheusremotewrite/helper.go",
+      "line": 272,
+      "severity": "warning",
+      "category": "validation",
+      "message": "Two routes still store unchecked labels. The new `__name__` check only runs when the name is set through `extras` (gauges, sums, native histograms, target_info). Classic histogram and summary series get `__name__` (MetricFamilyName plus a suffix) from `addLabels` (helper.go:648), which does no check. Exemplar labels are built from `FilteredAttributes()` in `getPromExemplars` (helper.go:515) with no key or value check, so a blank key or a value that is not valid UTF-8 is still stored there.",
+      "label": "expected"
+    }
+  ],
+  "misses": [
+    {
+      "path": "storage/remote/otlptranslator/prometheusremotewrite/helper.go",
+      "line": 218,
+      "author": "aknuds1",
+      "body": "Which HTTP response status code does this lead to?"
+    }
+  ],
+  "signals": {
+    "tool_calls": 114,
+    "tool_errors": [
+      {
+        "agent": "agent-abbf4a383d71e6e74",
+        "tool": "Glob"
+      },
+      {
+        "agent": "agent-af9fba04d0f302b6a",
+        "tool": "Glob"
+      }
+    ],
+    "retries": 0,
+    "permission_denials": 0,
+    "agents": [
+      {
+        "name": "2d30fb48-35d0-478e-aae5-c91d95815c3a",
+        "tool_calls": 10,
+        "tool_errors": 0,
+        "turns": 20,
+        "output_tokens": 9446
+      },
+      {
+        "name": "agent-a5a52acc16a63fe43",
+        "tool_calls": 8,
+        "tool_errors": 0,
+        "turns": 9,
+        "output_tokens": 3485
+      },
+      {
+        "name": "agent-a5a5bc9816b29a2df",
+        "tool_calls": 7,
+        "tool_errors": 0,
+        "turns": 8,
+        "output_tokens": 2400
+      },
+      {
+        "name": "agent-a973cf64cf8de24aa",
+        "tool_calls": 6,
+        "tool_errors": 0,
+        "turns": 7,
+        "output_tokens": 1554
+      },
+      {
+        "name": "agent-a974e6a42e7c3b968",
+        "tool_calls": 9,
+        "tool_errors": 0,
+        "turns": 12,
+        "output_tokens": 3621
+      },
+      {
+        "name": "agent-abbf4a383d71e6e74",
+        "tool_calls": 19,
+        "tool_errors": 1,
+        "turns": 28,
+        "output_tokens": 12789
+      },
+      {
+        "name": "agent-adf0530bc45189c9a",
+        "tool_calls": 9,
+        "tool_errors": 0,
+        "turns": 11,
+        "output_tokens": 4435
+      },
+      {
+        "name": "agent-ae7b0b51d28f0518e",
+        "tool_calls": 20,
+        "tool_errors": 0,
+        "turns": 27,
+        "output_tokens": 12599
+      },
+      {
+        "name": "agent-af9fba04d0f302b6a",
+        "tool_calls": 26,
+        "tool_errors": 1,
+        "turns": 38,
+        "output_tokens": 60507
+      }
+    ],
+    "unreadable_lines": 0
+  },
+  "label_status": "confirmed",
+  "repo_private": false,
+  "repo_license": "apache-2.0"
+}
