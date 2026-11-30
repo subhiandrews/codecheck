@@ -162,7 +162,7 @@ def _human(user: dict | None, me: str) -> bool:
 def human_first(everything: list[dict], path: str, line: int, posted_at: str, me: str, near: int) -> dict | None:
     """The earliest person's inline comment on this file, made before our review, within `near` lines of the cited line.
 
-    A person's reply to one of our own earlier comments is not a first mention. See the module docstring for why.
+    A person's reply to one of our own earlier comments is not a first mention: they are answering us, not raising it.
     """
     ours = {r["id"] for r in everything if (r.get("user") or {}).get("login") == me}
     best = None
