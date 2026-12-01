@@ -20,6 +20,31 @@ def test_default_branch_and_ref_exists(tmp_path):
     assert g.ref_exists("origin/main") and not g.ref_exists("origin/nope")
 
 
+def test_default_branch_follows_origin_head_to_master(tmp_path):
+    origin, _ = make_origin_and_clone(tmp_path)
+    sh(origin, "branch", "master", "main")
+    sh(origin, "symbolic-ref", "HEAD", "refs/heads/master")
+    fresh = tmp_path / "fresh"
+    sh(tmp_path, "clone", str(origin), str(fresh))
+    g = git_for(fresh)
+    assert g.ref_exists("origin/main")  # the fallback alone would pick main
+    assert g.default_branch("origin") == "master"
+
+
+def test_default_branch_falls_back_when_origin_head_is_unset(tmp_path):
+    _, clone = make_origin_and_clone(tmp_path)
+    g = git_for(clone)
+    sha = g.rev_parse("origin/main")
+    sh(clone, "remote", "set-head", "origin", "--delete")
+    sh(clone, "update-ref", "refs/remotes/origin/master", sha)
+    assert g.default_branch("origin") == "main"  # both exist: main is tried first
+    sh(clone, "update-ref", "-d", "refs/remotes/origin/main")
+    assert g.default_branch("origin") == "master"
+    sh(clone, "update-ref", "-d", "refs/remotes/origin/master")
+    with pytest.raises(GitError, match="base_branch"):
+        g.default_branch("origin")
+
+
 def test_local_diff_includes_committed_uncommitted_and_untracked(tmp_path):
     _, clone = make_origin_and_clone(tmp_path)
     g = git_for(clone)
