@@ -2,6 +2,11 @@
 
 User-visible changes per release, newest first. Earlier releases: `git log`. The top entry must match `VERSION` (`tests/test_changelog.py`).
 
+## [1.9.0]
+
+### Added
+- `review-local --from <rev>` (and `precheck`/`context --mode local --from`) reviews only the changes since `<rev>`: a ref, SHA or branch name. Without it nothing changes. Suggestions outside the changed lines are held back; `address-comments` uses it for its self-review.
+
 ## [1.8.2]
 
 ### Fixed

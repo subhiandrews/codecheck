@@ -91,3 +91,11 @@ def test_a_missing_last_commit_records_why_nothing_is_held_back(tmp_path, git_en
     out = run_pr_context(ctx, pr)
     rnd = read_json(ctx.run_dir(out["run_id"]) / "context.json")["round"]
     assert rnd["number"] == 2 and rnd["changed"] is None and "not available" in rnd["note"]
+
+
+def test_hold_back_scoped_round_holds_suggestions_at_any_round_and_keeps_warnings():
+    fs = [f(2, Severity.SUGGESTION), f(9, Severity.SUGGESTION), f(9, Severity.WARNING), f(9, Severity.CRITICAL)]
+    rnd = {"scoped": True, "number": 1, "changed": {"app.py": [[2, 3]]}}
+    kept, held = hold_back(fs, rnd, 0)
+    assert [(x.line, x.severity) for x in held] == [(9, Severity.SUGGESTION)] and len(kept) == 3
+    assert hold_back(fs, {**rnd, "changed": None}, 0)[1] == []

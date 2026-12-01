@@ -41,9 +41,11 @@ def changed_lines(diff: str) -> dict[str, list[list[int]]]:
 
 def hold_back(findings: Sequence[Finding], rnd: dict | None, quiet_after: int) -> tuple[list[Finding], list[Finding]]:
     """Split off suggestions outside the lines changed since our last review, from round `quiet_after` on.
+    A scoped round (`rnd["scoped"]`, an explicit `--from`) holds them at any round.
 
     Critical and warning findings are never held back, wherever they are. Returns (kept, held)."""
-    if not rnd or quiet_after <= 0 or rnd.get("number", 0) < quiet_after or rnd.get("changed") is None:
+    quiet = bool(rnd) and (rnd.get("scoped") or (quiet_after > 0 and rnd.get("number", 0) >= quiet_after))
+    if not rnd or not quiet or rnd.get("changed") is None:
         return list(findings), []
     changed = rnd["changed"]
     kept: list[Finding] = []

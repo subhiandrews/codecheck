@@ -31,6 +31,7 @@ In Claude Code the skills are `/code-check:<skill>`; in Codex they are `$<skill>
 
 ```text
 /code-check:review-local                 # review the branch you are on (prints, never posts)
+/code-check:review-local --from <rev>   # only the changes since <rev> (a ref, SHA or branch)
 /code-check:review-pr 123                # review PR 123 and post one inline review
 /code-check:review-prs                   # review the open PRs here, newest first (max 3)
 /code-check:address-comments 456         # work through the comments on your PR 456

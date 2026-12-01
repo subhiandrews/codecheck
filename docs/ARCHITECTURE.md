@@ -14,6 +14,8 @@ If there is nothing to review, the run stops after `precheck` and spends zero to
 
 **Review rounds.** In PR mode `context` counts our earlier reviews of the PR from the host (each carries the run marker) and, from the second review on, the lines added since our last one (`round` in `context.json`). From round `review.quiet_after_round` (default 3) `post` holds back Suggestions outside those lines and reports `held_back`; Critical and Warning findings are never held back, wherever they are. If the last reviewed commit is gone (a force-push) nothing is held back. Local mode has no rounds.
 
+**Scoped local review.** `precheck`, `context` and `review-local` take `--from <rev>` (a ref, a SHA, or a bare branch name, which is fetched first like the base): the diff runs from `merge_base(<rev>, HEAD)` to the working tree, `context` writes `scope.md` into the run (listed in `run_files`, so reviewers read it only when it exists), and `post` holds back Suggestions outside the changed lines at any round (Critical and Warning stay). A scoped run keeps its own state key, so it never makes the full review look unchanged, and `--from` naming the base is the default review. Nothing infers a scope; `address-comments` uses `--from <pre>` for its self-review. PR mode has no `--from` yet.
+
 ## Design: deterministic CLI, LLM judgment
 
 The work is split on purpose. A deterministic CLI (`code-check`) does everything that must be exact: diff parsing, finding validation, deduplication, anchoring comments to lines, approval policy, state, and every `git` and `gh` call. Skills and subagents do only the LLM work: reviewing, aggregating and answering comments.

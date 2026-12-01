@@ -1069,3 +1069,127 @@ def test_a_model_name_with_brackets_does_not_drop_the_feedback_signal(tmp_path):
     call(ctx, "ingest", "--run", out["run_id"])
     [entry] = _pending_feedback(ctx).values()
     assert entry["context"]["missing_models"] == "opus_1m_"
+
+
+def _scoped_branch(tmp_path):
+    """A branch with an early commit, then a later one: the scoped review covers only the later one."""
+    _, clone = make_origin_and_clone(tmp_path)
+    ctx = make_ctx(tmp_path, clone)
+    sh(clone, "checkout", "-b", "feat")
+    commit_file(clone, "old.py", "a = 1\nb = 2\n", "early")
+    early = sh(clone, "rev-parse", "HEAD").strip()
+    commit_file(clone, "new.py", "c = 3\nd = 4\n", "latest")
+    return ctx, clone, early
+
+
+def test_context_from_narrows_the_diff_and_writes_a_scope_file(tmp_path):
+    ctx, _clone, early = _scoped_branch(tmp_path)
+    _, default = call(ctx, "context", "--mode", "local")
+    assert [f["path"] for f in json.loads((Path(default["run_dir"]) / "context.json").read_text())["files"]] == ["new.py", "old.py"]
+    assert "scope.md" not in default["run_files"]
+
+    _, out = call(ctx, "context", "--mode", "local", "--from", early)
+    meta = json.loads((Path(out["run_dir"]) / "context.json").read_text())
+    assert [f["path"] for f in meta["files"]] == ["new.py"]
+    assert out["run_files"] == ["scope.md"] and meta["scope"]["from"] == early
+    assert early[:12] in (Path(out["run_dir"]) / "scope.md").read_text()
+    assert meta["scope"]["ref"] == early and "read as" not in (Path(out["run_dir"]) / "scope.md").read_text()
+
+
+def test_scope_records_the_ref_a_branch_name_resolved_to(tmp_path):
+    ctx, clone, early = _scoped_branch(tmp_path)
+    sh(clone, "branch", "mid", early)
+    sh(clone, "push", "-q", "origin", "mid")
+    _, out = call(ctx, "context", "--mode", "local", "--from", "mid")
+    meta = json.loads((Path(out["run_dir"]) / "context.json").read_text())
+    assert meta["scope"]["ref"] == "origin/mid"
+    assert "`mid` (read as `origin/mid`)" in (Path(out["run_dir"]) / "scope.md").read_text()
+
+
+def test_context_from_the_base_is_the_default_review(tmp_path):
+    ctx, _clone, _early = _scoped_branch(tmp_path)
+    _, out = call(ctx, "context", "--mode", "local", "--from", "main")
+    meta = json.loads((Path(out["run_dir"]) / "context.json").read_text())
+    assert meta["scope"] is None and out["run_files"] == [] and len(meta["files"]) == 2
+
+
+def test_context_from_rejects_unknown_option_like_and_pr_mode(tmp_path):
+    ctx, _clone, _early = _scoped_branch(tmp_path)
+    code, out = call(ctx, "context", "--mode", "local", "--from", "no-such-rev")
+    assert code != 0 and "no such revision" in out["error"]
+    code, out = call(ctx, "context", "--mode", "local", "--from=--output=x")
+    assert code != 0 and "needs a revision" in out["error"]
+    code, out = call(ctx, "context", "--mode", "pr", "--pr", "1", "--from", "main")
+    assert code != 0 and "--from requires --mode local" in out["error"]
+
+
+def test_scoped_precheck_keeps_its_own_state_and_post_holds_back_off_diff_suggestions(tmp_path):
+    ctx, _clone, early = _scoped_branch(tmp_path)
+    _, out = call(ctx, "precheck", "--mode", "local", "--from", early)
+    assert out["proceed"] and out["files"] == ["new.py"]
+    _, out = call(ctx, "context", "--mode", "local", "--from", early)
+    on = {"file": "new.py", "line": 2, "severity": "suggestion", "category": "style", "message": "rename d"}
+    off = {"file": "old.py", "line": 1, "severity": "suggestion", "category": "style", "message": "rename a"}
+    warn = {"file": "old.py", "line": 2, "severity": "warning", "category": "bug", "message": "b breaks"}
+    items = [{**f, "reviewers": ["skeptic"]} for f in (on, off, warn)]
+    finish_review(ctx, out, aggregated={"findings": items})
+    call(ctx, "ingest", "--run", out["run_id"])
+    _, res = call(ctx, "post", "--run", out["run_id"])
+    assert res["new_count"] == 2 and res["held_back"] == 1 and "rename a" not in res["text"] and "b breaks" in res["text"]
+    # the scoped review is recorded apart from the branch's own, so the default review is still due
+    _, again = call(ctx, "precheck", "--mode", "local", "--from", early)
+    assert again["proceed"] is False
+    _, default = call(ctx, "precheck", "--mode", "local")
+    assert default["proceed"]
+
+
+def test_from_accepts_head_relative_revs_and_never_treats_them_as_remote_branches(tmp_path):
+    ctx, _clone, early = _scoped_branch(tmp_path)
+    _, out = call(ctx, "context", "--mode", "local", "--from", "HEAD~1")
+    meta = json.loads((Path(out["run_dir"]) / "context.json").read_text())
+    assert meta["scope"]["merge_base"] == early and [f["path"] for f in meta["files"]] == ["new.py"]
+    code, out = call(ctx, "context", "--mode", "local", "--from", "HEAD")
+    assert code != 0 and "no reviewable files" in out["error"]  # nothing changed since HEAD, not the whole branch
+
+
+def test_from_never_hands_a_refspec_to_fetch(tmp_path):
+    ctx, clone, _early = _scoped_branch(tmp_path)
+    sh(clone, "branch", "other", "main")
+    before = sh(clone, "rev-parse", "other")
+    code, out = call(ctx, "context", "--mode", "local", "--from", "+feat:other")
+    assert code != 0 and "no such revision" in out["error"]
+    assert sh(clone, "rev-parse", "other") == before
+
+
+def test_from_older_than_the_fork_point_is_rejected(tmp_path):
+    _, clone = make_origin_and_clone(tmp_path)
+    ctx = make_ctx(tmp_path, clone)
+    old = sh(clone, "rev-parse", "HEAD").strip()
+    commit_file(clone, "main2.txt", "y\n", "main moves on")
+    sh(clone, "push", "-q", "origin", "HEAD:main")
+    sh(clone, "checkout", "-q", "-b", "feat")
+    commit_file(clone, "new.py", "c = 3\n", "work")
+    code, out = call(ctx, "context", "--mode", "local", "--from", old)
+    assert code != 0 and "older than where this branch left the base" in out["error"]
+
+
+def test_from_a_branch_whose_fetch_fails_uses_the_local_ref_and_warns(tmp_path):
+    ctx, clone, early = _scoped_branch(tmp_path)
+    sh(clone, "branch", "mid", early)
+    sh(clone, "push", "-q", "origin", "mid")
+    sh(clone, "fetch", "-q", "origin", "mid")
+    sh(clone, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    _, out = call(ctx, "context", "--mode", "local", "--from", "mid")
+    meta = json.loads((Path(out["run_dir"]) / "context.json").read_text())
+    assert meta["scope"]["merge_base"] == early and "using the local mid" in out["base_warning"]
+
+
+def test_from_a_name_that_cannot_be_fetched_uses_the_local_ref_and_says_so(tmp_path):
+    ctx, clone, early = _scoped_branch(tmp_path)
+    sh(clone, "tag", "mark", early)
+    _, out = call(ctx, "context", "--mode", "local", "--from", "mark")  # a tag the remote does not have
+    assert "origin/mark could not be fetched" in out["base_warning"]
+    sh(clone, "branch", "mid", early)
+    sh(clone, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    _, out = call(ctx, "context", "--mode", "local", "--from", "mid")
+    assert "origin/mid could not be fetched" in out["base_warning"]
