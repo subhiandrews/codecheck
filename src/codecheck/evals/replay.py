@@ -35,6 +35,7 @@ from codecheck.runner import run_checked
 from codecheck.shadow.store import ShadowStore
 
 SHA = re.compile(r"[0-9a-f]{40}")
+REV = re.compile(r"[A-Za-z0-9._/~^@{}][A-Za-z0-9._/~^@{}-]{0,199}")  # a scope for `review-local --from`: never an option, never shell text
 # Review bots whose login has no `[bot]` suffix, compared whole and in lowercase; `is_service_login` covers the rest.
 KNOWN_BOTS = frozenset({"copilot", "copilot-pull-request-reviewer", "coderabbitai", "codecov-commenter", "codecov",
                         "github-actions", "dependabot"})
@@ -55,6 +56,12 @@ def _clone_path(case: dict) -> Path:
     return path
 
 
+def check_from(case: dict) -> None:
+    """A case's `from` scopes the review to the changes since that revision; it reaches the prompt of an unattended run."""
+    if "from" in case and not (isinstance(case["from"], str) and REV.fullmatch(case["from"])):
+        raise CodeCheckError(f"case {case.get('name', '?')}: from must be a git revision (letters, digits and . _ / ~ ^ @ {{ }} -, not starting with -)")
+
+
 def validate_case(case: dict) -> dict:
     if not isinstance(case, dict):
         raise CodeCheckError("a case must be an object")
@@ -70,6 +77,7 @@ def validate_case(case: dict) -> dict:
         raise CodeCheckError(f"case {case['name']}: comments must be a list of objects")
     if not isinstance(case["diff"], str) or not isinstance(case["repo"], str):
         raise CodeCheckError(f"case {case['name']}: repo and diff must be strings")
+    check_from(case)
     if not isinstance(case.get("seed_comments", ""), str):
         raise CodeCheckError(f"case {case['name']}: seed_comments must be text")
     _clone_path(case)
@@ -258,6 +266,7 @@ def _cost(value) -> float | None:
 
 def run_case(ctx, case: dict, workdir: Path, *, fixed_panel: bool = False, dry_run: bool = False,
              tolerance: int = 3, max_per_author: int | None = None, raw_dir: Path | None = None) -> dict:
+    check_from(case)  # before anything is built or paid for
     workdir = Path(workdir).resolve()
     repo = build_repo(ctx, case, workdir)
     out = {"name": case["name"], "repo": case["repo"], "head": case["head"], "base": case["base"],
@@ -278,7 +287,8 @@ def run_case(ctx, case: dict, workdir: Path, *, fixed_panel: bool = False, dry_r
     if data is not None:
         seed = workdir / "seed-comments.md"
         seed.write_bytes(data)
-    res = ctx.runner.run(live.review_argv(ctx, workdir, fixed_panel=fixed_panel, seed=seed, pin_cli=True), cwd=repo,
+    res = ctx.runner.run(live.review_argv(ctx, workdir, fixed_panel=fixed_panel, seed=seed, pin_cli=True,
+                                     scope_from=case.get("from")), cwd=repo,
                          timeout=ctx.config.run_pr.timeout_seconds, input="")
     claude = parse_result(res.stdout, res.returncode, res.stderr)
     # The review has been paid for: record it before anything below can fail, so its cost is always counted.

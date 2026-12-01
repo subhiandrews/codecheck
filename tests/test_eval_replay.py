@@ -217,6 +217,31 @@ def test_a_replay_runs_the_cli_of_this_checkout_not_a_cached_venv(tmp_path, sour
     assert not any(a.startswith("CODE_CHECK_PYTHON=") for a in review_argv(_ctx(tmp_path, FakeRunner()), tmp_path))  # live eval unchanged
 
 
+def test_a_case_with_from_asks_the_review_for_a_scoped_run(tmp_path, source):
+    ctx, fake = reviewing_ctx(tmp_path, [FOUND])
+    run_case(ctx, {**make_case(source), "from": "HEAD~1"}, workdir(tmp_path))
+    prompt = fake.calls[0].argv[fake.calls[0].argv.index("-p") + 1]
+    assert "`--from HEAD~1`" in prompt
+    run_case(ctx, make_case(source), workdir(tmp_path, "work2"))  # no `from`: the prompt is the unscoped one, as before
+    assert "--from" not in fake.calls[1].argv[fake.calls[1].argv.index("-p") + 1]
+
+
+@pytest.mark.parametrize("bad", ["x; true", "-x", "", "a b", "a\nb", "$(id)", 5, None, ["HEAD"]])
+def test_a_from_that_is_not_a_git_revision_is_refused_before_any_run(tmp_path, source, bad):
+    ctx, fake = reviewing_ctx(tmp_path, [FOUND])
+    case = {**make_case(source), "from": bad}
+    with pytest.raises(CodeCheckError, match="from must be a git revision"):
+        validate_case(case)
+    with pytest.raises(CodeCheckError, match="from must be a git revision"):
+        run_case(ctx, case, workdir(tmp_path), dry_run=True)
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("good", ["HEAD~1", "origin/main", "a1b2c3d4", "feature/x-y_z.1", "HEAD@{1}", "v1.0^"])
+def test_a_from_that_is_a_git_revision_is_accepted(source, good):
+    assert validate_case({**make_case(source), "from": good})["from"] == good
+
+
 def test_a_seed_the_review_could_not_read_stops_the_replay_before_the_paid_review(tmp_path, source):
     # context only notes an unreadable seed and reviews unseeded, which would score a later round without its seed
     ctx, fake = reviewing_ctx(tmp_path, [FOUND])
