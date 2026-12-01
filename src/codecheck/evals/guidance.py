@@ -56,18 +56,24 @@ def load_guidance_snippets(directory: Path) -> list[dict]:
 
 
 def _arm(ctx, snippet: dict, runs: int) -> dict:
-    """`runs` reviews of one snippet. `rate` is over the runs that completed; a broken run is an error, not a miss."""
+    """`runs` reviews of one snippet. `rate` is over the runs that completed; a broken run is an error, not a miss.
+
+    Each case keeps the match `result` (what was missed, forbidden or rated differently) and any `invalid` aggregator
+    findings, so a failed run can be read from the output."""
     cases = []
     for _ in range(runs):
-        with tempfile.TemporaryDirectory(prefix="code-check-guidance-", ignore_cleanup_errors=True) as workdir:
-            try:
+        try:
+            with tempfile.TemporaryDirectory(prefix="code-check-guidance-", ignore_cleanup_errors=True) as workdir:
                 out = run_snippet(ctx, snippet, Path(workdir))
-            except CodeCheckError as e:  # the throwaway repository could not be built: keep the reviews already paid for
-                cases.append({"passed": False, "got": [], "cost_usd": None, "error": str(e)})
-                continue
-        case = {"passed": out["result"]["passed"], "got": out["got"], "cost_usd": out["claude"]["cost_usd"]}
-        if "error" in out:
-            case["error"] = out["error"]
+        except (CodeCheckError, OSError) as e:
+            # The throwaway repository could not be built (git failed, or a snippet path could not be written): keep
+            # the reviews already paid for.
+            cases.append({"passed": False, "got": [], "cost_usd": None, "error": f"{type(e).__name__}: {e}"})
+            continue
+        case = {"passed": out["result"]["passed"], "got": out["got"], "result": out["result"], "cost_usd": out["claude"]["cost_usd"]}
+        for key in ("invalid", "error"):
+            if key in out:
+                case[key] = out[key]
         cases.append(case)
     done = [c for c in cases if "error" not in c]
     passed = sum(1 for c in done if c["passed"])

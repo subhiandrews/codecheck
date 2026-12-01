@@ -1,7 +1,8 @@
 """Evaluate the review pipeline. `--replay` replays the golden cases offline; `--live` reviews the snippets with the
 real model (local only, costs tokens); `--calibrate` measures the LLM judge against the golden set's human labels
 (local only, costs tokens); `--guidance` reviews the guidance snippets several times with and without their
-`CODE_CHECK.md` (local only, costs tokens, advisory). The result's `passed` is the verdict. Full `--live` and `--calibrate` runs are also
+`CODE_CHECK.md` (local only, costs tokens). The result's `passed` is the verdict, except for `--guidance`, where it is
+advisory and the rates are what to read. Full `--live` and `--calibrate` runs are also
 appended to `docs/eval-history.jsonl` and `--history` rebuilds the report from it (see `evals/history.py`)."""
 
 import sys

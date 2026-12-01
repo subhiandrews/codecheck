@@ -145,6 +145,9 @@ def test_guidance_cli_reviews_both_arms_and_reports_a_rate_for_each(tmp_path):
     assert {k: rule["without_guidance"][k] for k in ("runs", "errors", "passed", "rate")} == {"runs": 2, "errors": 0, "passed": 0, "rate": 0.0}
     assert rule["with_guidance"]["cases"][0]["got"] == [{k: FOUND[k] for k in ("file", "line", "category", "severity")}]
     assert rule["without_guidance"]["cases"][0]["got"] == []
+    missed = rule["without_guidance"]["cases"][0]["result"]  # why a run failed is in the output
+    assert (missed["passed"], missed["matched"], missed["expected"]) == (False, 0, 1)
+    assert rule["with_guidance"]["cases"][0]["result"]["matched"] == 1
     assert "without_guidance" not in by_name["no-control"]
     # two runs for the snippet without a control, then two with and two without for the other
     assert runner.saw_guidance == [True, True, True, True, False, False]
@@ -175,7 +178,7 @@ def test_a_run_whose_repository_cannot_be_built_keeps_the_other_runs(tmp_path, m
         calls.append(snippet["name"])
         if len(calls) == 2:
             raise CodeCheckError("snippet rule: could not build its repository: git clone failed")
-        return {"result": {"passed": True}, "got": [FOUND], "claude": {"cost_usd": 0.5}}
+        return {"result": {"passed": True}, "got": [FOUND], "claude": {"cost_usd": 0.5}, "invalid": ["bad finding"]}
 
     monkeypatch.setattr("codecheck.evals.guidance.run_snippet", flaky)
     code, out = call(_ctx(tmp_path, FakeRunner().on(*PROBE, stdout=OK)), "eval", "--guidance", "--snippets", str(snippets))
@@ -184,6 +187,21 @@ def test_a_run_whose_repository_cannot_be_built_keeps_the_other_runs(tmp_path, m
     assert (arm["errors"], arm["passed"], arm["rate"]) == (1, 2, 1.0) and out["cost_usd"] == 1.0
     assert [("error" in c, c["passed"]) for c in arm["cases"]] == [(False, True), (True, False), (False, True)]
     assert "could not build its repository" in arm["cases"][1]["error"]
+    assert arm["cases"][0]["invalid"] == ["bad finding"] and "invalid" not in arm["cases"][1]
+
+
+@pytest.mark.usefixtures("git_env")
+def test_a_snippet_whose_files_cannot_be_written_is_an_error_in_each_run_not_a_crash(tmp_path):
+    snippets = tmp_path / "snips"
+    # `pkg` is a file and a directory at once: writing the base raises OSError, which load_snippets does not foresee
+    _write_snippet(snippets, {**RULE, "control": False, "base": {"CODE_CHECK.md": "1. Rule.\n", "pkg": "x\n", "pkg/calc.py": "x = 1\n"}})
+    _write_snippet(snippets, {**RULE, "name": "sound", "control": False})
+    code, out = call(_ctx(tmp_path, RuleFollower(_fake())), "eval", "--guidance", "--snippets", str(snippets), "--runs", "2")
+    by_name = {c["name"]: c["with_guidance"] for c in out["cases"]}
+    assert code == 0 and out["passed"] is False
+    assert (by_name["rule"]["errors"], by_name["rule"]["rate"]) == (2, None)
+    assert all("Error" in c["error"] for c in by_name["rule"]["cases"])
+    assert (by_name["sound"]["errors"], by_name["sound"]["passed"], by_name["sound"]["rate"]) == (0, 2, 1.0)  # the next snippet still ran
 
 
 @pytest.mark.usefixtures("git_env")
