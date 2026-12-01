@@ -5,7 +5,7 @@ User-visible changes per release, newest first. Earlier releases: `git log`. The
 ## [1.9.3]
 
 ### Added
-- `python -m codecheck.evals.bench` (developer tooling): runs the panel on a public review benchmark (ReviewBench, code-review-benchmark) through the PR replay and writes the findings for the benchmark's own judge, then reports the judged result by severity and reviewer role. Advisory; it costs tokens and gates nothing.
+- `python -m codecheck.evals.bench` (developer tooling): runs the panel on ReviewBench and code-review-benchmark PRs and reports the judged result. Advisory; costs tokens.
 
 ### Fixed
 - A PR replay no longer runs the hooks or MCP servers configured in the replayed repository: it loads only your own Claude settings.
