@@ -47,6 +47,8 @@ One maintainer, no paid raters, and labels on repos or languages the maintainer 
 - Whether authors act on reviews: there is no user population to sample.
 - Prompt-wording effects smaller than run-to-run noise: measured, no effect beyond noise.
 
+The one exception is a public benchmark with its own labels and judge (`python -m codecheck.evals.bench`, decision 0066): its figures are advisory and gate nothing.
+
 What is measured instead needs no judgement beyond what the code or git history decides: the deterministic scorecard, the replay gate, routing A/B, and replays of PRs against findings that were later fixed in the repository. Add a golden case only when its label comes from that kind of source, and record it in `labelled_by`.
 
 ## Routing A/B

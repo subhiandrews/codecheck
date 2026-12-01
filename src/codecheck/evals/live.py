@@ -130,7 +130,7 @@ def _setup_repo(ctx, snippet: dict, workdir: Path) -> Path:
 
 
 def review_argv(ctx, workdir: Path, *, fixed_panel: bool = True, seed: Path | None = None,
-                pin_cli: bool = False) -> list[str]:
+                pin_cli: bool = False, untrusted_repo: bool = False) -> list[str]:
     cfg = ctx.config.run_pr
     root = plugin_root(ctx.env)
     # Paths are absolute, so never start with '-'; tools and permission mode are validated with the config.
@@ -151,7 +151,10 @@ def review_argv(ctx, workdir: Path, *, fixed_panel: bool = True, seed: Path | No
         isolate += ["CODE_CHECK_REVIEW__SECURITY=0", "CODE_CHECK_REVIEW__PERFORMANCE=0", "CODE_CHECK_REVIEW__FULL=0",
                     "CODE_CHECK_REVIEW__ROUTING__MODE=off"]
     # The prompt comes first: --allowedTools and --add-dir are variadic and would swallow a later positional.
-    return ["env", *UNSET_GIT_REPO_VARS, *isolate, claude_bin(ctx), "-p", REVIEW_PROMPT, "--plugin-dir", str(root),
+    # A replayed PR is someone else's repository: a headless session would otherwise run the hooks of its
+    # `.claude/settings.json` and start the servers of its `.mcp.json` (measured), so only the user's settings load.
+    trust = ["--setting-sources", "user", "--strict-mcp-config"] if untrusted_repo else []
+    return ["env", *UNSET_GIT_REPO_VARS, *isolate, claude_bin(ctx), "-p", REVIEW_PROMPT, "--plugin-dir", str(root), *trust,
             "--output-format", "json", "--permission-mode", cfg.permission_mode, "--permission-prompts", "none",
             "--add-dir", str(workdir), "--allowedTools", *cfg.review_allowed_tools]
 

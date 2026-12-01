@@ -42,9 +42,15 @@ BASE_REFS = ("origin/main", "origin/master", "main", "master")
 REQUIRED = ("name", "repo", "clone", "head", "base", "diff", "comments")
 
 
+INDEX_LINE = re.compile(r"^index ([0-9a-f]{7})[0-9a-f]*\.\.([0-9a-f]{7})[0-9a-f]*")
+
+
 def _same_diff(a: str, b: str) -> bool:
-    """Equal up to trailing whitespace per line and at the ends."""
-    return [x.rstrip() for x in a.strip().splitlines()] == [x.rstrip() for x in b.strip().splitlines()]
+    """Equal up to trailing whitespace per line and at the ends, and up to how far git abbreviated the blob ids of
+    an `index` line: that length grows with the repository, so a large clone and its throwaway copy can differ."""
+    def lines(text: str) -> list[str]:
+        return [INDEX_LINE.sub(r"index \1..\2", x.rstrip()) for x in text.strip().splitlines()]
+    return lines(a) == lines(b)
 
 
 def _clone_path(case: dict) -> Path:
@@ -278,7 +284,7 @@ def run_case(ctx, case: dict, workdir: Path, *, fixed_panel: bool = False, dry_r
     if data is not None:
         seed = workdir / "seed-comments.md"
         seed.write_bytes(data)
-    res = ctx.runner.run(live.review_argv(ctx, workdir, fixed_panel=fixed_panel, seed=seed, pin_cli=True), cwd=repo,
+    res = ctx.runner.run(live.review_argv(ctx, workdir, fixed_panel=fixed_panel, seed=seed, pin_cli=True, untrusted_repo=True), cwd=repo,
                          timeout=ctx.config.run_pr.timeout_seconds, input="")
     claude = parse_result(res.stdout, res.returncode, res.stderr)
     # The review has been paid for: record it before anything below can fail, so its cost is always counted.

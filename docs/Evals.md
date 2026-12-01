@@ -71,6 +71,10 @@ The repository ships **5 snippets**: `clean-code` (which should produce nothing)
 
 `python -m codecheck.evals.replay` rebuilds a saved PR, runs one review and scores it against the findings and comments later rounds made; no gate runs it. The commands, scoring and label files are described in the "PR replay" section of `docs/MAINTAINING.md`.
 
+### External benchmarks: how the panel does on other people's labels
+
+`python -m codecheck.evals.bench` turns a public benchmark's pull requests (ReviewBench, code-review-benchmark) into PR replay cases and writes a run's findings in the format the benchmark's own judge reads, then breaks the judged result down by severity and by reviewer role. No gate runs it and its figures are advisory; the "External benchmarks" section of `docs/MAINTAINING.md` has the commands.
+
 ### Calibrate: measuring the measuring stick
 
 Matching findings by file, category and line is deterministic but blunt. It misses the right problem reported under another category, and it cannot express a concern about a pattern. A judge model could answer "is this the same issue?" in plain language. A judge is also a model, so it has to be measured before anything relies on it.
