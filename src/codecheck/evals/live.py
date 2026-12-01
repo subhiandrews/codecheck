@@ -130,7 +130,7 @@ def _setup_repo(ctx, snippet: dict, workdir: Path) -> Path:
 
 
 def review_argv(ctx, workdir: Path, *, fixed_panel: bool = True, seed: Path | None = None,
-                pin_cli: bool = False) -> list[str]:
+                pin_cli: bool = False, scope_from: str | None = None) -> list[str]:
     cfg = ctx.config.run_pr
     root = plugin_root(ctx.env)
     # Paths are absolute, so never start with '-'; tools and permission mode are validated with the config.
@@ -151,7 +151,8 @@ def review_argv(ctx, workdir: Path, *, fixed_panel: bool = True, seed: Path | No
         isolate += ["CODE_CHECK_REVIEW__SECURITY=0", "CODE_CHECK_REVIEW__PERFORMANCE=0", "CODE_CHECK_REVIEW__FULL=0",
                     "CODE_CHECK_REVIEW__ROUTING__MODE=off"]
     # The prompt comes first: --allowedTools and --add-dir are variadic and would swallow a later positional.
-    return ["env", *UNSET_GIT_REPO_VARS, *isolate, claude_bin(ctx), "-p", REVIEW_PROMPT, "--plugin-dir", str(root),
+    prompt = REVIEW_PROMPT if scope_from is None else f"{REVIEW_PROMPT} Pass the argument `--from {scope_from}`."
+    return ["env", *UNSET_GIT_REPO_VARS, *isolate, claude_bin(ctx), "-p", prompt, "--plugin-dir", str(root),
             "--output-format", "json", "--permission-mode", cfg.permission_mode, "--permission-prompts", "none",
             "--add-dir", str(workdir), "--allowedTools", *cfg.review_allowed_tools]
 
