@@ -77,6 +77,15 @@ def test_exactly_the_seven_skills():
         "review-local", "review-pr", "review-prs", "address-comments", "babysit-pr", "babysit-prs", "feedback"}
 
 
+@pytest.mark.parametrize(("caller", "called"), [("address-comments", "review-local"), ("babysit-pr", "address-comments")])
+def test_a_calling_skill_skips_the_feedback_hand_off_of_the_skill_it_calls(caller, called):
+    """The hand-off now ends the turn, so one from a nested skill would strand its caller's remaining steps."""
+    text = (REPO / f"skills/{caller}/SKILL.md").read_text()
+    step = next(line for line in text.splitlines() if f"`code-check:{called}`" in line and re.match(r"\d+\. ", line))
+    assert "Skip its Feedback section" in step
+    assert "Feedback section" not in (REPO / f"codex/skills/{caller}/SKILL.md").read_text()  # Codex has no hand-off
+
+
 @pytest.mark.parametrize("name", ["review-local", "review-pr", "address-comments", "babysit-pr"])
 def test_working_skills_hand_off_to_the_feedback_skill_in_one_line(tmp_path, name):
     text = (REPO / f"skills/{name}/SKILL.md").read_text()
@@ -106,7 +115,11 @@ def test_feedback_skill_asks_in_the_same_message_as_the_whole_draft():
     text = (REPO / "skills/feedback/SKILL.md").read_text()
     assert "AskUserQuestion" not in text
     asking = text.split("## Asking about a draft")[1].split("\n## ")[0]
-    assert "whole `title` and `body`" in asking and "four-backtick" in asking
+    assert "whole `title` and `body`" in asking and "longer than any backtick run in them" in asking
+    assert "put that report above the draft in the same reply" in asking
+    first = text.split("## Without an argument")[1].split("\n## ")[0]
+    assert first.index("nothing else is left to do") < first.index("`code-check feedback pending --interactive`")  # pending uses up the day
+    assert "/loop wake-up" in first
     assert "End your turn" in asking and "no tool call after it" in asking
     assert "typed by the user" in asking and "/loop" in asking  # a loop firing or a notification is not consent
     assert "show it again the same way" in asking  # an edited draft is never posted unseen

@@ -13,6 +13,7 @@ PANEL = (
     "Otherwise continue and report any failed reviewers."
 )
 FEEDBACK_RULE = (r"\n## Feedback\n\n[^\n]+\n", "")  # the hand-off is Claude Code only
+NESTED_FEEDBACK_RULE = (r" Skip its Feedback section[^.]*\.", "")  # so a caller has no nested hand-off to skip either
 QUEUE = "## Without an argument\n\nAsk for a PR reference and stop until one is provided.\n\n"
 QUEUE_RULE = (r"^## Without an argument \(repository mode\)\n\n[^\n]+\n\n", QUEUE)
 PUSH_WAIT = "Allow up to 10 minutes for the push because it runs the configured tests first. Wait for the command to finish."
@@ -45,11 +46,13 @@ SUBSTITUTIONS = {
     ),
     "address-comments": (
         FEEDBACK_RULE,
+        NESTED_FEEDBACK_RULE,
         (r"`code-check:review-local`", "`$review-local`"),
         (r"Run it with the Bash tool's maximum timeout .*? wait for it instead\.", PUSH_WAIT),
     ),
     "babysit-pr": (
         FEEDBACK_RULE,
+        NESTED_FEEDBACK_RULE,
         (r" With no argument it works your open PRs .*? Use under /loop to keep your PRs moving\.", ""),
         (r"`code-check:address-comments`", "`$address-comments`"),
         QUEUE_RULE,

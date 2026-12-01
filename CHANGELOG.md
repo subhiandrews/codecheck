@@ -6,6 +6,7 @@ User-visible changes per release, newest first. Earlier releases: `git log`. The
 
 ### Fixed
 - The feedback skill shows the whole draft in the same chat message as its question and waits for your typed reply. Before, a question dialog could ask about a summary while the draft was not on screen (#151).
+- Only the outermost skill offers feedback, as its last step, so asking cannot stop a skill that called another one.
 
 ## [1.9.0]
 
