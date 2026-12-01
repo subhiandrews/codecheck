@@ -2,6 +2,11 @@
 
 User-visible changes per release, newest first. Earlier releases: `git log`. The top entry must match `VERSION` (`tests/test_changelog.py`).
 
+## [1.9.1]
+
+### Fixed
+- The feedback skill shows the whole draft in the same chat message as its question and waits for your typed reply. Before, a question dialog could ask about a summary while the draft was not on screen (#151).
+
 ## [1.9.0]
 
 ### Added

@@ -101,6 +101,19 @@ def test_feedback_skill_never_runs_unattended_and_only_posts_on_an_explicit_choi
     assert '--note "' not in text and "--note -" in text  # the user's words go in on stdin, never inline in the command
 
 
+def test_feedback_skill_asks_in_the_same_message_as_the_whole_draft():
+    """#151: a question dialog held a summary of the draft and could hide the chat text, so consent is a typed reply to the draft."""
+    text = (REPO / "skills/feedback/SKILL.md").read_text()
+    assert "AskUserQuestion" not in text
+    asking = text.split("## Asking about a draft")[1].split("\n## ")[0]
+    assert "whole `title` and `body`" in asking and "four-backtick" in asking
+    assert "End your turn" in asking and "no tool call after it" in asking
+    assert "typed by the user" in asking and "/loop" in asking  # a loop firing or a notification is not consent
+    assert "show it again the same way" in asking  # an edited draft is never posted unseen
+    for flow in ("## With an argument", "## Without an argument"):
+        assert "Asking about a draft" in text.split(flow)[1].split("\n## ")[0]
+
+
 @pytest.mark.parametrize("path", SKILLS, ids=lambda p: p.parent.name)
 def test_skill_frontmatter_is_valid(path):
     fm = frontmatter(path.read_text())
