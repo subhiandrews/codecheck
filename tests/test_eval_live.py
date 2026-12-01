@@ -320,7 +320,7 @@ def test_mode_specific_flags_are_refused_in_the_other_mode(tmp_path):
     code, out = call(ctx, "eval", "--live", "--cases", str(tmp_path))
     assert code == 1 and "--replay and --calibrate only" in out["error"]
     code, out = call(ctx, "eval", "--replay", "--only", "x")
-    assert code == 1 and "--live only" in out["error"]
+    assert code == 1 and "--live, --guidance and --calibrate" in out["error"]
 
 
 def test_readme_documents_the_live_eval():

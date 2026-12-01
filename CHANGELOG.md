@@ -2,6 +2,11 @@
 
 User-visible changes per release, newest first. Earlier releases: `git log`. The top entry must match `VERSION` (`tests/test_changelog.py`).
 
+## [1.9.2]
+
+### Added
+- `eval --guidance` (developer tooling): reviews small snippets several times with and without their `CODE_CHECK.md` and reports how often each rule changed the review. Advisory; it costs tokens and gates nothing.
+
 ## [1.9.1]
 
 ### Fixed

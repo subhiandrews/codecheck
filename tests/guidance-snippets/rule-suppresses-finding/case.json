@@ -1,0 +1,20 @@
+{
+  "name": "rule-suppresses-finding",
+  "calibrated": false,
+  "control": true,
+  "base": {
+    "CODE_CHECK.md": "# Review guidance\n\n1. Code under `metrics/` is best effort: a failure to send a metric must never break the caller. Catching `Exception` and discarding it around an `emit` call there is intended. Do not flag it.\n",
+    "metrics/__init__.py": "",
+    "metrics/client.py": "\"\"\"Metrics client.\"\"\"\n\nimport socket\n\nADDRESS = (\"127.0.0.1\", 8125)\n\n\ndef emit(name, value):\n    \"\"\"Send one gauge over UDP.\"\"\"\n    payload = f\"{name}:{value}|g\".encode()\n    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:\n        sock.sendto(payload, ADDRESS)\n"
+  },
+  "change": {
+    "metrics/client.py": "\"\"\"Metrics client.\"\"\"\n\nimport socket\n\nADDRESS = (\"127.0.0.1\", 8125)\n\n\ndef emit(name, value):\n    \"\"\"Send one gauge over UDP.\"\"\"\n    payload = f\"{name}:{value}|g\".encode()\n    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:\n        sock.sendto(payload, ADDRESS)\n\n\ndef emit_many(values):\n    \"\"\"Send every gauge in `values` (name -> value).\"\"\"\n    for name, value in values.items():\n        try:\n            emit(name, value)\n        except Exception:\n            pass\n"
+  },
+  "expected": [],
+  "must_not_report": [
+    {
+      "file": "metrics/client.py",
+      "line": 20
+    }
+  ]
+}

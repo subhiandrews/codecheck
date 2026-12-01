@@ -451,9 +451,9 @@ def test_eval_calibrate_refuses_when_the_model_is_unreachable(tmp_path):
 def test_calibrate_refuses_flags_of_the_other_modes(tmp_path):
     ctx = make_ctx(tmp_path, tmp_path, runner=ScriptedJudge(lambda p: ""))
     code, out = call(ctx, "eval", "--calibrate", "--snippets", str(tmp_path))
-    assert code == 1 and "--live only" in out["error"]
+    assert code == 1 and "--live and --guidance only" in out["error"]
     code, out = call(ctx, "eval", "--calibrate", "--if-reachable")
-    assert code == 1 and "--live only" in out["error"]
+    assert code == 1 and "--live and --guidance only" in out["error"]
 
 
 def test_the_repo_golden_set_loads_for_calibration():

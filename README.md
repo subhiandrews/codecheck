@@ -79,7 +79,7 @@ Every subcommand prints exactly one JSON document, errors included. Run `code-ch
 | Address comments | `status`, `workspace`, `threads`, `commit`, `push`, `reply`, `resolve`, `request-review`, `checks`, `check-log`, `rerun-check`, `attempt` |
 | Unattended | `list-work`, `mark-done`, `run-pr --mode review\|babysit --pr REF`, `loop --mode review\|babysit` |
 | Setup | `doctor`, `gen-agents --out agents`, `gen-skills --out codex/skills` |
-| Developer | `shadow` (collect, export-golden, record-verdict), `eval --replay\|--live\|--calibrate\|--history` |
+| Developer | `shadow` (collect, export-golden, record-verdict), `eval --replay\|--live\|--guidance\|--calibrate\|--history` |
 
 Loops: `/loop 15m /code-check:review-prs`, `/loop 10m /code-check:babysit-prs`, `/loop 2m /code-check:review-local`. Each PR gets one headless `claude -p` process and a failing PR is retried up to 3 attempts per fingerprint; caps are in [CONFIGURATION.md](docs/CONFIGURATION.md).
 

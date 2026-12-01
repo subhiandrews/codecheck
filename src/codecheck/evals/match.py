@@ -2,7 +2,8 @@
 
 Live reviews vary run to run, so a finding matches an expected one when the file is equal, the category is one of
 the expected names (compared case-insensitively; reviewers pick categories freely, so an expected `category` may
-be a list of acceptable names) and the line is within TOLERANCE. The severity must then be equal for the finding to
+be a list of acceptable names, or `*` for any: a finding a project rule asks for has no predictable category) and the
+line is within TOLERANCE. The severity must then be equal for the finding to
 count. A case passes at RECALL_BAR recall with no forbidden finding and no unexpected Critical. The pass bar and
 the tolerance live here and nowhere else.
 """
@@ -18,8 +19,12 @@ def _names(category) -> set[str]:
     return {str(v).strip().lower() for v in values}
 
 
+ANY_CATEGORY = "*"
+
+
 def _category_ok(wanted, got: dict) -> bool:
-    return str(got.get("category", "")).strip().lower() in _names(wanted)
+    names = _names(wanted)
+    return ANY_CATEGORY in names or str(got.get("category", "")).strip().lower() in names
 
 
 def _sev(item: dict) -> str:
