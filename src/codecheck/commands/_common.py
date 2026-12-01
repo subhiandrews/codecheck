@@ -73,8 +73,8 @@ def resolve_scope(ctx, rev: str | None, default_merge_base: str) -> tuple[str, d
                 ref, warning = synced.base_ref, synced.warning
             else:
                 warning = f"fetch of {synced.base_ref} failed; using the local {rev}"
-        except SyncError:  # not fetchable (a local-only branch or tag, or the remote is down): the local ref is all there is
-            warning = f"could not fetch {cfg.remote}/{rev}; using the local {rev}"
+        except SyncError:  # local-only name or unreachable remote
+            warning = f"{cfg.remote}/{rev} could not be fetched (a local-only name, or the remote is unreachable); using the local {rev}"
     if not git.ref_exists(ref):
         raise CodeCheckError(f"--from {rev}: no such revision")
     merge_base = git.merge_base(ref, "HEAD")

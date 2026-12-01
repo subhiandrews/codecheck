@@ -1188,8 +1188,8 @@ def test_from_a_name_that_cannot_be_fetched_uses_the_local_ref_and_says_so(tmp_p
     ctx, clone, early = _scoped_branch(tmp_path)
     sh(clone, "tag", "mark", early)
     _, out = call(ctx, "context", "--mode", "local", "--from", "mark")  # a tag the remote does not have
-    assert "could not fetch origin/mark; using the local mark" in out["base_warning"]
+    assert "origin/mark could not be fetched" in out["base_warning"]
     sh(clone, "branch", "mid", early)
     sh(clone, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
     _, out = call(ctx, "context", "--mode", "local", "--from", "mid")
-    assert "could not fetch origin/mid; using the local mid" in out["base_warning"]
+    assert "origin/mid could not be fetched" in out["base_warning"]
