@@ -116,10 +116,13 @@ def test_feedback_skill_asks_in_the_same_message_as_the_whole_draft():
     assert "AskUserQuestion" not in text
     asking = text.split("## Asking about a draft")[1].split("\n## ")[0]
     assert "whole `title` and `body`" in asking and "longer than any backtick run in them" in asking
-    assert "put that report above the draft in the same reply" in asking
     first = text.split("## Without an argument")[1].split("\n## ")[0]
     assert first.index("nothing else is left to do") < first.index("`code-check feedback pending --interactive`")  # pending uses up the day
     assert "/loop wake-up" in first
+    # The caller wrote its report before this skill's tool calls, so both ways out repeat it in the last reply.
+    assert "repeat that skill's final report" in first and "even if it was already written" in first
+    assert "above the draft" in first and "when `ask` is false" in first
+    assert "say nothing and stop" not in first
     assert "End your turn" in asking and "no tool call after it" in asking
     assert "typed by the user" in asking and "/loop" in asking  # a loop firing or a notification is not consent
     assert "show it again the same way" in asking  # an edited draft is never posted unseen
