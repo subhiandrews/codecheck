@@ -162,6 +162,10 @@ def test_export_refuses_two_runs_in_one_file_and_unknown_cases(tmp_path):
     with pytest.raises(CodeCheckError, match="not a benchmark case"):
         bench.export([result(), result(name="other")], [CASE], None, tmp_path / "out")
     assert not (tmp_path / "out").exists()
+    incomplete = {**CASE, "bench": {"kind": "reviewbench", "repo": "https://github.com/o/r"}}
+    with pytest.raises(CodeCheckError, match="lacks the benchmark's"):
+        bench.export([result()], [incomplete], None, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
 
 
 def test_export_refuses_a_directory_that_already_holds_an_export(tmp_path):
@@ -242,7 +246,7 @@ def test_report_refuses_a_malformed_index(index):
         bench.report(judged(("novel_fp", [])), index, "kept")
 
 
-def test_report_takes_an_odd_severity_as_a_label_and_ignores_odd_golden_indices():
+def test_report_takes_an_odd_severity_as_a_label():
     out = bench.report(judged(("novel_fp", [["x"]])), {"pr1": {"kept": [{"severity": ["a"]}]}}, "kept")
     assert out["findings"] == 1 and list(out["by_severity"]) == ["['a']"]
 

@@ -175,8 +175,11 @@ def export(results: list[dict], cases: list[dict], raw_dir: Path | None, out: Pa
     seen: set = set()
     for result in results:  # every result is checked before any file is written, so a refusal leaves `out` untouched
         name = result.get("name") if isinstance(result, dict) else None
-        if not isinstance(name, str) or not isinstance(by_name.get(name, {}).get("bench"), dict):
+        bench = by_name.get(name, {}).get("bench") if isinstance(name, str) else None
+        if not isinstance(bench, dict):
             raise CodeCheckError(f"result {name!r} is not a benchmark case of the cases file")
+        if any(key not in bench for key in ("repo", "pr_number", "base")) or "head" not in by_name[name]:
+            raise CodeCheckError(f"case {name} lacks the benchmark's repo, pr_number, base or head")
         if name in seen:
             raise CodeCheckError(f"case {name} has more than one result: export one run's --out file at a time")
         seen.add(name)
