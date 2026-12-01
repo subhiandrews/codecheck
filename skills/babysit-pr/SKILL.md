@@ -12,7 +12,7 @@ Keeps one of YOUR pull requests moving: runs `address-comments` for it, and in r
 
 ## With a PR argument
 
-1. Invoke the `code-check:address-comments` skill for the PR. It merges the base branch into the PR branch when it is behind, addresses the review threads, and fixes or reruns failing CI checks (with the attempt limit). If the PR cannot be worked on (closed, fork-based, dirty tree), STOP and report that.
+1. Invoke the `code-check:address-comments` skill for the PR. It merges the base branch into the PR branch when it is behind, addresses the review threads, and fixes or reruns failing CI checks (with the attempt limit). Skip its Feedback section: only this skill hands off, once, after all its PRs. If the PR cannot be worked on (closed, fork-based, dirty tree), STOP and report that.
 2. Report ONE line: its summary for the PR.
 
 ## Without an argument (repository mode)

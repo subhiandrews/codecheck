@@ -77,6 +77,15 @@ def test_exactly_the_seven_skills():
         "review-local", "review-pr", "review-prs", "address-comments", "babysit-pr", "babysit-prs", "feedback"}
 
 
+@pytest.mark.parametrize(("caller", "called"), [("address-comments", "review-local"), ("babysit-pr", "address-comments")])
+def test_a_calling_skill_skips_the_feedback_hand_off_of_the_skill_it_calls(caller, called):
+    """The hand-off now ends the turn, so one from a nested skill would strand its caller's remaining steps."""
+    text = (REPO / f"skills/{caller}/SKILL.md").read_text()
+    step = next(line for line in text.splitlines() if f"`code-check:{called}`" in line and re.match(r"\d+\. ", line))
+    assert "Skip its Feedback section" in step
+    assert "Feedback section" not in (REPO / f"codex/skills/{caller}/SKILL.md").read_text()  # Codex has no hand-off
+
+
 @pytest.mark.parametrize("name", ["review-local", "review-pr", "address-comments", "babysit-pr"])
 def test_working_skills_hand_off_to_the_feedback_skill_in_one_line(tmp_path, name):
     text = (REPO / f"skills/{name}/SKILL.md").read_text()
@@ -99,6 +108,26 @@ def test_feedback_skill_never_runs_unattended_and_only_posts_on_an_explicit_choi
     for choice in ("post", "decline", "snooze", "never"):
         assert f"--choice {choice}" in text
     assert '--note "' not in text and "--note -" in text  # the user's words go in on stdin, never inline in the command
+
+
+def test_feedback_skill_asks_in_the_same_message_as_the_whole_draft():
+    """#151: a question dialog held a summary of the draft and could hide the chat text, so consent is a typed reply to the draft."""
+    text = (REPO / "skills/feedback/SKILL.md").read_text()
+    assert "AskUserQuestion" not in text
+    asking = text.split("## Asking about a draft")[1].split("\n## ")[0]
+    assert "whole `title` and `body`" in asking and "longer than any backtick run in them" in asking
+    first = text.split("## Without an argument")[1].split("\n## ")[0]
+    assert first.index("nothing else is left to do") < first.index("`code-check feedback pending --interactive`")  # pending uses up the day
+    assert "/loop wake-up" in first
+    # The caller wrote its report before this skill's tool calls, so both ways out repeat it in the last reply.
+    assert "repeat that skill's final report" in first and "even if it was already written" in first
+    assert "above the draft" in first and "when `ask` is false" in first
+    assert "say nothing and stop" not in first
+    assert "End your turn" in asking and "no tool call after it" in asking
+    assert "typed by the user" in asking and "/loop" in asking  # a loop firing or a notification is not consent
+    assert "show it again the same way" in asking  # an edited draft is never posted unseen
+    for flow in ("## With an argument", "## Without an argument"):
+        assert "Asking about a draft" in text.split(flow)[1].split("\n## ")[0]
 
 
 @pytest.mark.parametrize("path", SKILLS, ids=lambda p: p.parent.name)
