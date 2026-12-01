@@ -58,16 +58,16 @@ def load_guidance_snippets(directory: Path) -> list[dict]:
 def _arm(ctx, snippet: dict, runs: int) -> dict:
     """`runs` reviews of one snippet. `rate` is over the runs that completed; a broken run is an error, not a miss.
 
-    Each case keeps the match `result` (what was missed, forbidden or rated differently) and any `invalid` aggregator
-    findings, so a failed run can be read from the output."""
+    Each completed case keeps the match `result` (what was missed, forbidden or rated differently) and any `invalid`
+    aggregator findings, so a failed run can be read from the output; a run that raised has only its `error`."""
     cases = []
     for _ in range(runs):
         try:
             with tempfile.TemporaryDirectory(prefix="code-check-guidance-", ignore_cleanup_errors=True) as workdir:
                 out = run_snippet(ctx, snippet, Path(workdir))
         except (CodeCheckError, OSError) as e:
-            # The throwaway repository could not be built (git failed, or a snippet path could not be written): keep
-            # the reviews already paid for.
+            # Usually the throwaway repository could not be built (git failed, or a snippet path could not be written).
+            # Keep the other runs' reviews; this run's own cost, if it got as far as a review, is not known here.
             cases.append({"passed": False, "got": [], "cost_usd": None, "error": f"{type(e).__name__}: {e}"})
             continue
         case = {"passed": out["result"]["passed"], "got": out["got"], "result": out["result"], "cost_usd": out["claude"]["cost_usd"]}
