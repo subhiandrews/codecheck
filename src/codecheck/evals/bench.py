@@ -172,16 +172,19 @@ def export(results: list[dict], cases: list[dict], raw_dir: Path | None, out: Pa
     if any((out / leftover).exists() for leftover in ("kept", "raw", "index.json")):
         # A file left by an earlier export would be judged as if it were this run's.
         raise CodeCheckError(f"{out} already holds an export: give each run its own --out directory")
+    seen: set = set()
+    for result in results:  # every result is checked before any file is written, so a refusal leaves `out` untouched
+        name = result.get("name") if isinstance(result, dict) else None
+        if not isinstance(name, str) or not isinstance(by_name.get(name, {}).get("bench"), dict):
+            raise CodeCheckError(f"result {name!r} is not a benchmark case of the cases file")
+        if name in seen:
+            raise CodeCheckError(f"case {name} has more than one result: export one run's --out file at a time")
+        seen.add(name)
     index: dict = {}
     failed: list[dict] = []
     raw_missing: list[str] = []
     for result in results:
-        name = result.get("name") if isinstance(result, dict) else None
-        case = by_name.get(name)
-        if case is None or not isinstance(case.get("bench"), dict):
-            raise CodeCheckError(f"result {name!r} is not a benchmark case of the cases file")
-        if name in index or any(f["name"] == name for f in failed):
-            raise CodeCheckError(f"case {name} has more than one result: export one run's --out file at a time")
+        name, case = result["name"], by_name[result["name"]]
         claude = result.get("claude") if isinstance(result.get("claude"), dict) else {}
         if result.get("error") or not claude.get("ok") or not isinstance(result.get("got"), list):
             failed.append({"name": name, "error": str(result.get("error") or "the review did not finish")})

@@ -158,8 +158,10 @@ def test_a_clean_review_is_exported_with_no_findings(tmp_path):
 def test_export_refuses_two_runs_in_one_file_and_unknown_cases(tmp_path):
     with pytest.raises(CodeCheckError, match="more than one result"):
         bench.export([result(), result()], [CASE], None, tmp_path / "out")
+    assert not (tmp_path / "out").exists()  # refused before anything is written, so the same --out can be used again
     with pytest.raises(CodeCheckError, match="not a benchmark case"):
-        bench.export([result(name="other")], [CASE], None, tmp_path / "out2")
+        bench.export([result(), result(name="other")], [CASE], None, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
 
 
 def test_export_refuses_a_directory_that_already_holds_an_export(tmp_path):
@@ -234,13 +236,15 @@ def test_report_refuses_details_that_do_not_line_up_with_the_export():
         bench.report(judged(("matched_tp", [])), index, "raw")
 
 
-@pytest.mark.parametrize("index", [{"pr1": []}, {"pr1": {"kept": ["x"]}}, {"pr1": {"kept": [{"severity": ["a"]}]}}])
-def test_report_refuses_or_survives_a_malformed_index(index):
-    try:
-        out = bench.report(judged(("novel_fp", [["x"]])), index, "kept")
-    except CodeCheckError:
-        return
-    assert out["findings"] == 1  # an odd severity is only a label
+@pytest.mark.parametrize("index", [{"pr1": []}, {"pr1": {"kept": ["x"]}}])
+def test_report_refuses_a_malformed_index(index):
+    with pytest.raises(CodeCheckError):
+        bench.report(judged(("novel_fp", [])), index, "kept")
+
+
+def test_report_takes_an_odd_severity_as_a_label_and_ignores_odd_golden_indices():
+    out = bench.report(judged(("novel_fp", [["x"]])), {"pr1": {"kept": [{"severity": ["a"]}]}}, "kept")
+    assert out["findings"] == 1 and list(out["by_severity"]) == ["['a']"]
 
 
 def test_report_refuses_a_golden_file_that_is_not_an_object(tmp_path):
