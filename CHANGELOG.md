@@ -2,6 +2,15 @@
 
 User-visible changes per release, newest first. Earlier releases: `git log`. The top entry must match `VERSION` (`tests/test_changelog.py`).
 
+## [1.9.3]
+
+### Added
+- `python -m codecheck.evals.bench` (developer tooling): runs the panel on a public review benchmark (ReviewBench, code-review-benchmark) through the PR replay and writes the findings for the benchmark's own judge, then reports the judged result by severity and reviewer role. Advisory; it costs tokens and gates nothing.
+
+### Fixed
+- A PR replay no longer runs the hooks or MCP servers configured in the replayed repository: it loads only your own Claude settings.
+- A PR replay no longer refuses a large repository because git abbreviated the blob ids of its diff to a different length.
+
 ## [1.9.2]
 
 ### Added

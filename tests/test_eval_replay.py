@@ -91,6 +91,23 @@ def test_a_saved_diff_that_is_not_the_diff_of_the_commits_is_refused(tmp_path, s
         build_repo(ctx, make_case(source, diff=source["diff"].replace("return 2", "return 3")), workdir(tmp_path))
 
 
+def test_a_replay_loads_only_the_users_settings_and_the_live_eval_is_unchanged(tmp_path):
+    ctx = _ctx(tmp_path, FakeRunner())
+    replayed = review_argv(ctx, tmp_path, untrusted_repo=True)
+    at = replayed.index("--setting-sources")
+    assert replayed[at:at + 3] == ["--setting-sources", "user", "--strict-mcp-config"]
+    assert at < replayed.index("--add-dir")  # before the variadic options, which would swallow them
+    assert "--setting-sources" not in review_argv(ctx, tmp_path)
+
+
+def test_a_diff_matches_whatever_length_git_abbreviated_the_blob_ids_to():
+    short = "diff --git a/f b/f\nindex 2e53fd2b4..acd85d3d1 100644\n--- a/f\n+++ b/f\n-index 1111111..2222222\n"
+    longer = short.replace("2e53fd2b4..acd85d3d1", "2e53fd2b46..acd85d3d12")
+    assert replay._same_diff(short, longer)
+    assert not replay._same_diff(short, short.replace("2e53fd2b4", "3e53fd2b4"))
+    assert not replay._same_diff(short, short.replace("-index 1111111..2222222", "-index 1111111a..2222222"))  # content, not a header
+
+
 def test_commits_missing_or_not_in_the_right_order_are_refused(tmp_path, source):
     ctx = _ctx(tmp_path, LiveRunner(FakeRunner()))
     with pytest.raises(CodeCheckError, match="is not in"):
