@@ -1182,3 +1182,14 @@ def test_from_a_branch_whose_fetch_fails_uses_the_local_ref_and_warns(tmp_path):
     _, out = call(ctx, "context", "--mode", "local", "--from", "mid")
     meta = json.loads((Path(out["run_dir"]) / "context.json").read_text())
     assert meta["scope"]["merge_base"] == early and "using the local mid" in out["base_warning"]
+
+
+def test_from_a_name_that_cannot_be_fetched_uses_the_local_ref_and_says_so(tmp_path):
+    ctx, clone, early = _scoped_branch(tmp_path)
+    sh(clone, "tag", "mark", early)
+    _, out = call(ctx, "context", "--mode", "local", "--from", "mark")  # a tag the remote does not have
+    assert "could not fetch origin/mark; using the local mark" in out["base_warning"]
+    sh(clone, "branch", "mid", early)
+    sh(clone, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    _, out = call(ctx, "context", "--mode", "local", "--from", "mid")
+    assert "could not fetch origin/mid; using the local mid" in out["base_warning"]

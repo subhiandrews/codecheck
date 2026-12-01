@@ -58,7 +58,7 @@ def resolve_scope(ctx, rev: str | None, default_merge_base: str) -> tuple[str, d
 
     A SHA, `HEAD~n` or any other expression is used as given. Only a plain branch name (letters, digits, `.`, `_`, `-`)
     goes through `sync_base`, so it means the freshly fetched remote branch and nothing refspec-shaped reaches `git fetch`.
-    When that fetch fails the local ref is used if there is one, and the record carries a `warning`.
+    When that fetch fails (the remote is down, or the name exists only locally) the local ref is used if there is one, and the record carries a `warning`.
     `--from` naming the base itself narrows nothing, so it returns no scope."""
     if rev is None:
         return default_merge_base, None
@@ -73,8 +73,8 @@ def resolve_scope(ctx, rev: str | None, default_merge_base: str) -> tuple[str, d
                 ref, warning = synced.base_ref, synced.warning
             else:
                 warning = f"fetch of {synced.base_ref} failed; using the local {rev}"
-        except SyncError:
-            pass  # not a remote branch: a tag or a local ref
+        except SyncError:  # not fetchable (a local-only branch or tag, or the remote is down): the local ref is all there is
+            warning = f"could not fetch {cfg.remote}/{rev}; using the local {rev}"
     if not git.ref_exists(ref):
         raise CodeCheckError(f"--from {rev}: no such revision")
     merge_base = git.merge_base(ref, "HEAD")
