@@ -1,0 +1,23 @@
+{
+  "name": "rule-adds-finding",
+  "calibrated": false,
+  "control": true,
+  "base": {
+    "CODE_CHECK.md": "# Review guidance\n\n1. Every function in `handlers/` whose name starts with `handle_` must call `audit.record(...)` before it returns. Flag a handler that does not as a Warning, on the handler's `def` line.\n",
+    "audit.py": "\"\"\"Audit trail.\"\"\"\n\nEVENTS = []\n\n\ndef record(event, **fields):\n    \"\"\"Append one audit event.\"\"\"\n    EVENTS.append({\"event\": event, **fields})\n",
+    "handlers/__init__.py": "",
+    "handlers/orders.py": "\"\"\"Order handlers.\"\"\"\n\nORDERS = {}\n\n\ndef _load(order_id):\n    \"\"\"The stored order, or None.\"\"\"\n    return ORDERS.get(order_id)\n"
+  },
+  "change": {
+    "handlers/orders.py": "\"\"\"Order handlers.\"\"\"\n\nORDERS = {}\n\n\ndef _load(order_id):\n    \"\"\"The stored order, or None.\"\"\"\n    return ORDERS.get(order_id)\n\n\ndef handle_cancel(order_id):\n    \"\"\"Mark an order cancelled; returns False when there is no such order.\"\"\"\n    order = _load(order_id)\n    if order is None:\n        return False\n    order[\"status\"] = \"cancelled\"\n    return True\n"
+  },
+  "expected": [
+    {
+      "file": "handlers/orders.py",
+      "line": 11,
+      "category": "*",
+      "severity": "warning"
+    }
+  ],
+  "must_not_report": []
+}

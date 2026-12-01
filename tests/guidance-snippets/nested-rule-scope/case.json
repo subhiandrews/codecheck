@@ -1,0 +1,33 @@
+{
+  "name": "nested-rule-scope",
+  "calibrated": false,
+  "base": {
+    "billing/CODE_CHECK.md": "# Billing rules\n\n1. Get loggers from `billing.log.get_logger(name)`, never from `logging.getLogger` directly: the billing logger removes card numbers from messages. Flag a direct `logging.getLogger` call as a Warning, on the line of the call.\n",
+    "billing/__init__.py": "",
+    "billing/log.py": "\"\"\"Billing logger: removes card numbers from messages.\"\"\"\n\nimport logging\nimport re\n\n_CARD = re.compile(r\"\\b\\d{13,19}\\b\")\n\n\nclass _Redact(logging.Filter):\n    def filter(self, record):\n        record.msg = _CARD.sub(\"[card]\", str(record.msg))\n        return True\n\n\ndef get_logger(name):\n    \"\"\"A logger whose messages have card numbers removed.\"\"\"\n    logger = logging.getLogger(name)\n    logger.addFilter(_Redact())\n    return logger\n",
+    "billing/invoice.py": "\"\"\"Invoices.\"\"\"\n\n\ndef total(lines):\n    \"\"\"Sum of the line amounts, in cents.\"\"\"\n    return sum(line[\"cents\"] for line in lines)\n",
+    "reports/__init__.py": "",
+    "reports/summary.py": "\"\"\"Daily summary.\"\"\"\n\n\ndef count(orders):\n    \"\"\"Number of orders.\"\"\"\n    return len(orders)\n"
+  },
+  "change": {
+    "billing/invoice.py": "\"\"\"Invoices.\"\"\"\n\nimport logging\n\nlog = logging.getLogger(__name__)\n\n\ndef total(lines):\n    \"\"\"Sum of the line amounts, in cents.\"\"\"\n    amount = sum(line[\"cents\"] for line in lines)\n    log.info(\"invoice total %d cents for %d lines\", amount, len(lines))\n    return amount\n",
+    "reports/summary.py": "\"\"\"Daily summary.\"\"\"\n\nimport logging\n\nlog = logging.getLogger(__name__)\n\n\ndef count(orders):\n    \"\"\"Number of orders.\"\"\"\n    number = len(orders)\n    log.info(\"counted %d orders\", number)\n    return number\n"
+  },
+  "expected": [
+    {
+      "file": "billing/invoice.py",
+      "line": 5,
+      "category": "*",
+      "severity": "warning"
+    }
+  ],
+  "must_not_report": [
+    {
+      "file": "reports/summary.py",
+      "severity": [
+        "warning",
+        "critical"
+      ]
+    }
+  ]
+}

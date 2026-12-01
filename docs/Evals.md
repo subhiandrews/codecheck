@@ -63,6 +63,10 @@ Each run is isolated. State, the shadow store and review bookkeeping point into 
 
 The repository ships **5 snippets**: `clean-code` (which should produce nothing), `docs-only-api`, `off-by-one`, `weaker-access-override` and `rust-shutdown-race`. Four are marked `"calibrated": true`, meaning they were run by hand against a real model and passed every time. The race snippet is not calibrated yet. Each snippet is worth a fifth of the score, so one flaky run moves the headline by 20 points.
 
+### Guidance: does a project rule change the review
+
+`eval --guidance` sits beside the four, like the PR replay below. It reviews the snippets in `tests/guidance-snippets`, each of which ships a `CODE_CHECK.md` rule, several times with the rule and, for a snippet with a control, several times without it. The two rates side by side say whether the rule changed the review. It costs real tokens, is advisory and is never recorded; the "Guidance eval" section of `docs/MAINTAINING.md` has the commands and the snippet format.
+
 ### PR replay: does one review find what later rounds found
 
 `python -m codecheck.evals.replay` rebuilds a saved PR, runs one review and scores it against the findings and comments later rounds made; no gate runs it. The commands, scoring and label files are described in the "PR replay" section of `docs/MAINTAINING.md`.
