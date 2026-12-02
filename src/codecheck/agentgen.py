@@ -21,7 +21,7 @@ LANGUAGE_FOCUS: dict[str, tuple[str, str]] = {
     "php": ("PHP", "type juggling and loose comparison, injection (SQL, command, file inclusion, XSS), unvalidated superglobals, errors suppressed with @, session and CSRF handling, unserialize, resource handling, strict_types and version-specific behavior."),
     "ruby": ("Ruby", "nil handling, mutation of shared or frozen objects, ActiveRecord pitfalls (N+1, callbacks, races, unsafe SQL fragments), mass assignment, metaprogramming surprises, rescuing Exception, thread safety, block/proc/lambda semantics."),
     "swift": ("Swift", "force-unwrapped optionals, retain cycles from closures capturing self, concurrency (actors, Sendable, main-thread UI work, data races), value versus reference semantics, force try and force cast, lifecycle and memory issues, Codable pitfalls."),
-    "kotlin": ("Kotlin", "nullability and platform-type pitfalls (!!), coroutines (structured concurrency, cancellation, blocking in suspend functions, GlobalScope), scope-function misuse, data-class equality, collection versus sequence behavior, Java interop, lateinit misuse."),
+    "kotlin": ("Kotlin", "nullability and platform-type pitfalls (!!), smart casts that do not compile (a mutable `var` property checked for null and then used inside a lambda), coroutines (structured concurrency, cancellation, blocking in suspend functions, GlobalScope), scope-function misuse, data-class equality, collection versus sequence behavior, Java interop, lateinit misuse."),
     "sql": ("SQL", "injection through string-built queries, missing or misused indexes, N+1 patterns, transaction boundaries and isolation, NULL semantics, destructive statements without safeguards (DROP, ALTER, UPDATE or DELETE without WHERE), locking and long-running migrations, dialect-specific behavior, type and collation pitfalls."),
     "shell": ("Shell", "unquoted variables and word splitting, missing set -euo pipefail where needed, injection through unsanitized input, bash-isms in sh scripts, dangerous rm and globbing, exit-code handling, temp-file safety, quoting in command substitutions."),
 }
@@ -183,6 +183,21 @@ LIFECYCLE = (
 
 LIFECYCLE_ROLES = ("skeptic", "architect")
 
+# #161: high-severity defects every run missed sat outside the diff (the handler, the manifest, the interface, the
+# other callers of a shared save) or in a tool's syntax. Measured on the benchmark PRs that missed them.
+BOUNDARY = (
+    "Boundary check: the change is only correct if what it relies on outside the diff holds. For each call, import, request, "
+    "key or file the change adds, open the other side under `root` and check it: the callee or handler exists and succeeds "
+    "in the default configuration (not only when an optional component is set up), the interface the caller goes through "
+    "has the method, the package manifest declares the import and ships the new file, and both sides use the same field "
+    "names. When a defect sits in shared code (a debounced save, a cache, a pending queue), list every changed caller that "
+    "reaches it the unsafe way and name each `file:line`. Then follow the PR's main action end to end in order and report "
+    "a step that undoes an earlier one or leaves the stated effect undone. When a file is written for a specific tool "
+    "(another agent's instruction file, a CI system, a CLI's config), check each syntax it uses is one that tool supports."
+)
+
+BOUNDARY_ROLES = ("skeptic", "architect")
+
 
 def render_agent(name: str, description: str, model: str, body: str) -> str:
     return f"---\nname: {name}\ndescription: {description}\ntools: {TOOLS}\nmodel: {model}\n---\n\n{body.rstrip()}\n"
@@ -197,7 +212,8 @@ def _named(member: str, body: str) -> str:
 def _reviewer_specs():
     for name, (description, focus) in ROLES.items():
         lifecycle = f"{LIFECYCLE}\n\n" if name in LIFECYCLE_ROLES else ""
-        yield name, description, "reviewers", None, _named(name, f"{focus}\n\n{lifecycle}{COMMON}")
+        boundary = f"{BOUNDARY}\n\n" if name in BOUNDARY_ROLES else ""
+        yield name, description, "reviewers", None, _named(name, f"{focus}\n\n{lifecycle}{boundary}{COMMON}")
     for lang, (display, focus) in LANGUAGE_FOCUS.items():
         lifecycle = f"{LIFECYCLE}\n\n" if lang == "rust" else ""
         body = (f"You are a senior {display} engineer. You own only the {display} files named in your task message. "
