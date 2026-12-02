@@ -2,6 +2,11 @@
 
 User-visible changes per release, newest first. Earlier releases: `git log`. The top entry must match `VERSION` (`tests/test_changelog.py`).
 
+## [1.9.4]
+
+### Fixed
+- A large change reviewed in more than one chunk no longer loses the findings of its earlier chunks: each chunk's findings are set aside (`ingest --chunk <n>`) and merged at the end, and a reviewer that skipped a chunk makes the review incomplete.
+
 ## [1.9.3]
 
 ### Added
