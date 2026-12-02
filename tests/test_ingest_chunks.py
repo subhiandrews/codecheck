@@ -202,3 +202,13 @@ def test_an_unreadable_file_is_not_moved_through_a_link_inside_the_invalid_folde
     _code, ing = call(ctx, "ingest", "--run", run_id)
     assert "not valid JSON" in ing["invalid"][members[0]][0]
     assert list(elsewhere.iterdir()) == []
+
+
+def test_an_unreadable_file_is_dropped_when_its_quarantine_name_is_a_directory(tmp_path):
+    ctx, run_id, run_dir, members = _two_chunks(tmp_path)
+    (run_dir / "findings" / "invalid" / f"{members[0]}.json").mkdir(parents=True)
+    write_findings(run_dir, {m: [] for m in members})
+    (run_dir / "findings" / f"{members[0]}.json").write_text("{not json")
+    _code, ing = call(ctx, "ingest", "--run", run_id)
+    assert "not valid JSON" in ing["invalid"][members[0]][0]
+    assert not (run_dir / "findings" / f"{members[0]}.json").exists()

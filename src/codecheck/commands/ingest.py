@@ -92,7 +92,7 @@ def _quarantine(fdir, source, name: str) -> None:
         return
     folder.mkdir(exist_ok=True)
     target = folder / name
-    if target.is_symlink() or target.is_dir():  # a link planted inside `invalid` must not be followed either
+    if target.is_dir() and not target.is_symlink():  # os.replace would raise; a planted link is replaced, never followed
         source.unlink()
         return
     os.replace(source, target)
