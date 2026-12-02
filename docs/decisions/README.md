@@ -85,3 +85,4 @@ Records dated before 2026-11-20 were reconstructed from the original design spec
 - [0064-feedback-consent-is-a-typed-reply-to-the-draft-not-a-question-dialog.md](0064-feedback-consent-is-a-typed-reply-to-the-draft-not-a-question-dialog.md): Feedback consent is a typed reply to the draft, not a question dialog
 - [0065-the-guidance-eval-is-advisory-and-compares-each-rule-with-a-control.md](0065-the-guidance-eval-is-advisory-and-compares-each-rule-with-a-control.md): The guidance eval is advisory and compares each rule with a control
 - [0066-external-benchmarks-are-an-advisory-measure.md](0066-external-benchmarks-are-an-advisory-measure.md): External benchmarks are an advisory measure
+- [0067-the-cli-sets-each-chunk-s-findings-aside.md](0067-the-cli-sets-each-chunk-s-findings-aside.md): The CLI sets each chunk's findings aside
