@@ -4,7 +4,7 @@ This is a thin layer over the PR replay (`codecheck.evals.replay`): it turns a b
 into replay cases, and turns a replay run's results into the files the benchmark's own judge reads. It never judges
 anything itself, and no benchmark data is kept in this repository.
 
-    python -m codecheck.evals.bench cases-reviewbench|cases-martian|export|report --help
+    python -m codecheck.evals.bench cases-reviewbench|cases-martian|aggregate|export|report --help
 
 The commands are described in the "External benchmarks" section of docs/MAINTAINING.md.
 """
@@ -12,8 +12,13 @@ The commands are described in the "External benchmarks" section of docs/MAINTAIN
 import argparse
 import json
 import re
+import sys
+import tempfile
 from pathlib import Path
 
+from codecheck import __version__
+from codecheck.commands.ingest import _chunk_members
+from codecheck.commands.run_pr import parse_result
 from codecheck.errors import CodeCheckError
 from codecheck.evals import replay
 
@@ -217,6 +222,186 @@ def export(results: list[dict], cases: list[dict], raw_dir: Path | None, out: Pa
             "findings": {kind: sum(len(v.get(kind, [])) for v in index.values()) for kind in ("kept", "raw")}}
 
 
+# --- aggregate ---------------------------------------------------------------------------------------------------
+
+# The review skill's own step: one aggregator agent with the run folder as its whole prompt.
+AGGREGATE_PROMPT = ("Dispatch one Agent call with subagent_type `code-check:aggregator` and the prompt `RUN_DIR={run_dir}`. "
+                    "Wait until it has reported back, then finish with its `done:` line. Run no command and read or "
+                    "write no file yourself.")
+AGGREGATE_TOOLS = ("Agent", "Read", "Grep", "Glob", "Write")
+
+
+def _cli(workdir: Path) -> list[str]:
+    """This checkout's CLI, with state, shadow store and base isolated under the work directory."""
+    return ["env", *live.UNSET_GIT_REPO_VARS, f"CODE_CHECK_STATE_DIR={workdir}/state",
+            f"CODE_CHECK_SHADOW__STORE={workdir}/shadow", "CODE_CHECK_REMOTE=origin", "CODE_CHECK_BASE_BRANCH=main",
+            # -P: the cwd is the replayed PR's checkout, which must never shadow codecheck or the standard library
+            sys.executable, "-P", "-m", "codecheck"]
+
+
+def _cli_json(ctx, workdir: Path, repo: Path, *args: str) -> dict:
+    res = ctx.runner.run([*_cli(workdir), *args], cwd=repo)
+    try:
+        data = json.loads(res.stdout)
+    except ValueError:
+        data = None
+    if res.returncode != 0 or not isinstance(data, dict) or "error" in data:
+        detail = data.get("error") if isinstance(data, dict) else (res.stderr or res.stdout).strip()[-300:]
+        raise CodeCheckError(f"code-check {args[0]} failed: {detail}")
+    return data
+
+
+def _panel_flags(panel: dict) -> list[str]:
+    if panel.get("full"):
+        return ["--full"]
+    return [f"--{m}" for m in ("security", "performance") if m in panel.get("members", [])]
+
+
+def _chunk_of(file: str, chunks: list[list[str]], mine: list[int]) -> int:
+    """The first of the member's chunks that holds `file`; a finding outside them goes to the member's first chunk."""
+    return next((i for i in mine if file in chunks[i - 1]), mine[0])
+
+
+def _restore_reviewers(ctx, workdir: Path, repo: Path, made: dict, reviewers: dict) -> dict:
+    """Write the saved reviewer findings into the new run folder and ingest them as the review skill does: chunk by
+    chunk when the change was reviewed in several, so ingest sees every chunk a member reviewed. Returns the number of
+    findings ingest accepted per member, which must equal the saved number."""
+    fdir = Path(made["run_dir"]) / "findings"
+    fdir.mkdir(exist_ok=True)
+    chunks = made.get("chunks") or []
+    plan = _chunk_members({"panel": made["panel"], "chunks": chunks})
+
+    def write(member: str, items: list) -> None:
+        (fdir / f"{member}.json").write_text(json.dumps(items, indent=2), encoding="utf-8")
+
+    if len(plan) > 1:
+        for index, members in enumerate(plan, 1):
+            for member in members:
+                if member in reviewers:
+                    mine = [i for i, chunk in enumerate(plan, 1) if member in chunk]
+                    # a non-object item is left out here, so the count check below refuses the case
+                    write(member, [f for f in _items(reviewers[member])
+                                   if isinstance(f, dict) and _chunk_of(str(f.get("file", "")), chunks, mine) == index])
+            _cli_json(ctx, workdir, repo, "ingest", "--run", made["run_id"], "--chunk", str(index))
+    else:
+        for member in made["panel"]["members"]:
+            if member in reviewers:
+                write(member, _items(reviewers[member]))
+    ingested = _cli_json(ctx, workdir, repo, "ingest", "--run", made["run_id"])
+    valid = ingested.get("valid") if isinstance(ingested.get("valid"), dict) else {}
+    lost = sorted(m for m in reviewers if m in made["panel"]["members"] and valid.get(m) != len(_items(reviewers[m])))
+    if lost or ingested.get("invalid"):
+        # the aggregator would see other inputs than the saved review's
+        raise CodeCheckError(f"the restored findings did not ingest unchanged: {', '.join(lost) or ingested.get('invalid')}")
+    return valid
+
+
+def aggregate_case(ctx, case: dict, source: dict, workdir: Path, *, plugin: Path, raw_dir: Path | None = None,
+                   dry_run: bool = False) -> dict:
+    """Run only the aggregator on a saved review's reviewer findings: rebuild the case, make a run folder with the
+    same panel and chunks, restore each reviewer's findings, and dispatch the aggregator from `plugin`."""
+    workdir = Path(workdir).resolve()
+    repo = replay.build_repo(ctx, case, workdir)
+    out = {"name": case["name"], "repo": case["repo"], "head": case["head"], "base": case["base"],
+           "tool_version": __version__, "diff_bytes": len(case["diff"]), "aggregator_only": True, "plugin": str(plugin)}
+    panel = source.get("panel") if isinstance(source.get("panel"), dict) else {}
+    reviewers = source.get("reviewers") if isinstance(source.get("reviewers"), dict) else {}
+    made = _cli_json(ctx, workdir, repo, "context", "--mode", "local", *_panel_flags(panel))
+    if not isinstance(made.get("panel"), dict) or made["panel"].get("members") != panel.get("members") \
+            or (made.get("chunks") or []) != (source.get("chunks") or []):
+        # A different panel or chunking would hand the aggregator inputs the saved review never had.
+        raise CodeCheckError(f"case {case['name']}: this build plans a different panel or chunks than the saved review")
+    out["restored"] = _restore_reviewers(ctx, workdir, repo, made, reviewers)
+    if dry_run:
+        return {**out, "built": True}
+    cfg = ctx.config.run_pr
+    argv = ["env", *live.UNSET_GIT_REPO_VARS, live.claude_bin(ctx), "-p", AGGREGATE_PROMPT.format(run_dir=made["run_dir"]),
+            "--plugin-dir", str(plugin), "--setting-sources", "user", "--strict-mcp-config", "--output-format", "json",
+            "--permission-mode", cfg.permission_mode, "--permission-prompts", "none", "--add-dir", str(workdir),
+            "--allowedTools", *AGGREGATE_TOOLS]
+    res = ctx.runner.run(argv, cwd=repo, timeout=cfg.timeout_seconds, input="")
+    claude = parse_result(res.stdout, res.returncode, res.stderr)
+    out["claude"] = {"ok": claude["ok"], "summary": claude["summary"], "cost_usd": replay._cost(claude["cost"])}
+    error = None if claude["ok"] else f"claude run failed: {claude['summary']}"
+    path = Path(made["run_dir"]) / "findings" / "aggregator.json"
+    aggregator = None
+    if not path.is_symlink() and path.is_file():
+        try:
+            aggregator = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+            error = error or f"aggregator output is not readable JSON: {e}"
+    else:
+        error = error or "the aggregator wrote no findings file"
+    if aggregator is not None:
+        got, invalid = live.aggregator_findings(aggregator, str(repo), keep_message=True)
+        out["got"] = got
+        if invalid:
+            out["invalid"] = invalid[:5]
+        if raw_dir is not None:
+            try:  # the same shape as a replay's raw file, so `export --raw-dir` reads it
+                target = Path(raw_dir).expanduser()
+                target.mkdir(parents=True, exist_ok=True)
+                raw = {**source, "root": str(repo), "aggregator": aggregator}
+                (target / (_file_name(case["name"]) + ".raw.json")).write_text(json.dumps(raw, indent=2), encoding="utf-8")
+            except OSError as e:
+                out["raw_error"] = f"raw output not saved: {e}"
+    if error:
+        out["error"] = error
+    return out
+
+
+def aggregate_cases(ctx, cases: list[dict], source_dir: Path, *, plugin: Path, raw_dir: Path | None = None,
+                    dry_run: bool = False, only: str | None = None, limit: int | None = None,
+                    budget_usd: float | None = None, on_result=None) -> dict:
+    """`aggregate_case` for every case that has a saved review in `source_dir`, one after another, never retried.
+    The budget works as in `replay run`: checked before each case, and nothing new starts after an unpriced run."""
+    if only is not None:
+        cases = [c for c in cases if c["name"] == only]
+        if not cases:
+            raise CodeCheckError(f"unknown case {only!r}")
+    if limit is not None:
+        cases = cases[:limit]
+    plugin = Path(plugin).expanduser().resolve()
+    if not (plugin / "agents" / "aggregator.md").is_file():
+        raise CodeCheckError(f"{plugin} is not a code-check plugin checkout: agents/aggregator.md is missing")
+    if not dry_run:
+        reason = live.unreachable_reason(ctx)
+        if reason is not None:
+            raise CodeCheckError(f"model not reachable: {reason}")
+    results, spent, skipped, unpriced = [], 0.0, [], []
+    for case in cases:
+        if budget_usd is not None and (spent >= budget_usd or unpriced):
+            skipped.append(case["name"])
+            continue
+        try:
+            source = _read_json(Path(source_dir).expanduser() / (_file_name(case["name"]) + ".raw.json"), "saved review")
+            if not isinstance(source, dict):
+                raise CodeCheckError("the saved review is not a JSON object")
+        except CodeCheckError as e:
+            result = {"name": case["name"], "error": f"no saved review to aggregate: {e}"}
+        else:
+            with tempfile.TemporaryDirectory(prefix="code-check-aggregate-", ignore_cleanup_errors=True) as workdir:
+                try:
+                    result = aggregate_case(ctx, case, source, Path(workdir), plugin=plugin, raw_dir=raw_dir,
+                                            dry_run=dry_run)
+                except (CodeCheckError, OSError) as e:  # one case that cannot be set up never stops the rest
+                    result = {"name": case["name"], "error": str(e)}
+        if "claude" in result:
+            cost = result["claude"].get("cost_usd")
+            if cost is None:
+                unpriced.append(case["name"])
+            else:
+                spent += cost
+        results.append(result)
+        if on_result is not None:
+            try:
+                on_result(result)
+            except OSError as e:
+                print(f"aggregate: could not save the result of {case['name']}: {e}", file=sys.stderr)
+    return {"cases": results, "cost_usd": round(spent, 4), "skipped_for_budget": skipped, "unpriced": unpriced,
+            "dry_run": dry_run, "tool_version": __version__}
+
+
 # --- report ------------------------------------------------------------------------------------------------------
 
 
@@ -325,6 +510,16 @@ def main(argv=None) -> int:
     ex.add_argument("--results", type=Path, required=True, help="the --out file of one `replay run` of those cases")
     ex.add_argument("--raw-dir", type=Path, default=None, help="the --raw-dir of that run, to also export each role's findings")
     ex.add_argument("--out", type=Path, required=True)
+    ag = sub.add_parser("aggregate", help="run only the aggregator on a saved run's reviewer findings (costs tokens unless --dry-run)")
+    ag.add_argument("--cases", type=Path, required=True)
+    ag.add_argument("--from-raw", type=Path, required=True, help="the --raw-dir of the run whose reviewer findings to reuse")
+    ag.add_argument("--plugin-dir", type=Path, default=None, help="the plugin checkout whose aggregator runs (default: this one)")
+    ag.add_argument("--raw-dir", type=Path, default=None, help="save each case's reviewer and new aggregator output here")
+    ag.add_argument("--out", type=Path, required=True, help="append one JSON line per case here, for `export`")
+    ag.add_argument("--dry-run", action="store_true", help="rebuild each case and restore its findings; no model")
+    ag.add_argument("--only", default=None, metavar="NAME")
+    ag.add_argument("--limit", type=limit, default=None)
+    ag.add_argument("--budget", type=replay._non_negative(float), default=None, metavar="USD")
     rp = sub.add_parser("report", help="break a judged run down by severity and reviewer role (no model)")
     rp.add_argument("--details", type=Path, required=True, help="the judge's results.details.json")
     rp.add_argument("--export", type=Path, required=True, help="the --out directory of `export`")
@@ -342,6 +537,20 @@ def main(argv=None) -> int:
             print(json.dumps(report(details, index, args.set, args.golden), indent=2))
             return 0
         ctx = replay._context()
+        if args.command == "aggregate":
+            out = args.out.expanduser()
+            out.open("a", encoding="utf-8").close()  # a bad path fails here, before the first paid run
+
+            def save(result: dict) -> None:
+                with out.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(result) + "\n")
+
+            plugin = args.plugin_dir if args.plugin_dir is not None else live.plugin_root(ctx.env)
+            done = aggregate_cases(ctx, replay.load_cases(args.cases), args.from_raw, plugin=plugin, raw_dir=args.raw_dir,
+                                   dry_run=args.dry_run, only=args.only, limit=args.limit, budget_usd=args.budget,
+                                   on_result=save)
+            print(json.dumps(done, indent=2))
+            return 1 if any("error" in r for r in done["cases"]) else 0
         if args.command == "cases-reviewbench":
             built = reviewbench_cases(ctx, _read_json(args.manifest, "manifest"), args.clones, limit=args.limit)
         else:

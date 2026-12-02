@@ -172,10 +172,16 @@ def review_findings(store: ShadowStore, *, keep_message: bool = False) -> tuple[
         return [], [], "no hand-off output in the shadow store: the review did not reach its hand-off step"
     if "aggregator" not in raw:
         return [], [], "the hand-off has no aggregator output"
-    findings, errors = validate_findings(finding_items(raw["aggregator"]), reviewer="aggregator", root=raw.get("root"))
+    got, errors = aggregator_findings(raw["aggregator"], raw.get("root"), keep_message=keep_message)
+    return got, errors, None
+
+
+def aggregator_findings(aggregator, root, *, keep_message: bool = False) -> tuple[list[dict], list[str]]:
+    """The aggregator's output as the findings a review keeps, and the validation errors."""
+    findings, errors = validate_findings(finding_items(aggregator), reviewer="aggregator", root=root)
     got = [{"file": f.file, "line": f.line, "category": f.category, "severity": f.severity.value,
             **({"message": f.message} if keep_message else {})} for f in merge_exact_duplicates(findings)]
-    return got, errors, None
+    return got, errors
 
 
 def run_snippet(ctx, snippet: dict, workdir: Path) -> dict:
