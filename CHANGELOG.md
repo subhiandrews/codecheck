@@ -5,7 +5,7 @@ User-visible changes per release, newest first. Earlier releases: `git log`. The
 ## [1.9.6]
 
 ### Changed
-- The aggregator merges findings only when one fix resolves them all, keeps every claim of a merged finding, and no longer drops a finding in a changed file as out of scope.
+- The aggregator merges findings only when one fix resolves them all, anchors a defect where its failure shows, keeps every claim of a merged finding, and no longer drops a finding in a changed file as out of scope.
 
 ## [1.9.4]
 
