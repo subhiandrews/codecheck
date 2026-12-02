@@ -1,7 +1,6 @@
 import json
 import os
 import re
-import shutil
 
 from codecheck.commands._common import (
     check_finding_paths,
@@ -92,7 +91,11 @@ def _quarantine(fdir, source, name: str) -> None:
         source.unlink()
         return
     folder.mkdir(exist_ok=True)
-    shutil.move(source, folder / name)
+    target = folder / name
+    if target.is_symlink() or target.is_dir():  # a link planted inside `invalid` must not be followed either
+        source.unlink()
+        return
+    os.replace(source, target)
 
 
 def _label(value: object) -> str:

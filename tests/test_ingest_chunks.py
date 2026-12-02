@@ -188,3 +188,17 @@ def test_an_unreadable_file_is_not_moved_through_a_symlinked_invalid_folder(tmp_
     _code, ing = call(ctx, "ingest", "--run", run_id)
     assert "not valid JSON" in ing["invalid"][members[0]][0]
     assert list(elsewhere.iterdir()) == []
+
+
+def test_an_unreadable_file_is_not_moved_through_a_link_inside_the_invalid_folder(tmp_path):
+    ctx, run_id, run_dir, members = _two_chunks(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    invalid = run_dir / "findings" / "invalid"
+    invalid.mkdir(parents=True)
+    (invalid / f"{members[0]}.json").symlink_to(elsewhere)
+    write_findings(run_dir, {m: [] for m in members})
+    (run_dir / "findings" / f"{members[0]}.json").write_text("{not json")
+    _code, ing = call(ctx, "ingest", "--run", run_id)
+    assert "not valid JSON" in ing["invalid"][members[0]][0]
+    assert list(elsewhere.iterdir()) == []
