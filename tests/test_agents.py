@@ -258,11 +258,11 @@ def test_reviewers_are_told_a_handback_without_the_file_is_a_failed_review():
 
 
 def test_aggregator_keeps_defects_that_need_separate_fixes_apart():
-    # #162: merging two defects into one finding lost one of them in 22 of 81 lost benchmark credits.
+    # Issue #162; decision 0068.
     body = render_all(ModelsConfig())["aggregator.md"]
     assert "Merge findings only when one fix resolves them all" in body
     assert "even when they break the same feature" in body
-    assert "anchored where the failure shows" in body
+    assert "anchor it where the failure shows when that line is changed in this diff, otherwise at the cause" in body
     assert "The cross-file and invariant merges below and step 5 are the exceptions" in body
     assert "keep every distinct claim and its evidence in `message`" in body
     assert "Never drop a finding as `out-of-scope` when its problem is in, or caused by, the changed lines" in body
