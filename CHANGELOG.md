@@ -2,6 +2,11 @@
 
 User-visible changes per release, newest first. Earlier releases: `git log`. The top entry must match `VERSION` (`tests/test_changelog.py`).
 
+## [1.9.7]
+
+### Added
+- `python -m codecheck.evals.bench aggregate` (developer tooling): runs only the aggregator again on a saved run's reviewer findings, so two aggregator prompts can be compared on the same inputs. Costs tokens.
+
 ## [1.9.6]
 
 ### Changed

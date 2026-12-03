@@ -1,9 +1,13 @@
 import json
+import re
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from fakes import FakeRunner
-from test_eval_live import LiveRunner, _ctx
+from test_eval_live import PROBE, LiveRunner, _command, _ctx
+from test_eval_replay import make_case, source  # noqa: F401 - source is a fixture
 
 from codecheck.errors import CodeCheckError
 from codecheck.evals import bench
@@ -292,3 +296,217 @@ def test_main_exports_then_reports(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["augmented_precision"] == 1.0
     assert bench.main(["report", "--details", str(tmp_path / "none.json"), "--export", str(tmp_path / "out")]) == 1
     assert "error" in json.loads(capsys.readouterr().out)
+
+
+# --- aggregate ---------------------------------------------------------------------------------------------------
+
+AGG_FOUND = {"file": "calc.py", "line": 2, "severity": "warning", "category": "bug", "message": "returns 2, not 1"}
+
+
+class AggregatingRunner(LiveRunner):
+    """Real git and the real code-check CLI; a fake `claude` that writes the aggregator file into the RUN_DIR its
+    prompt names and records what the reviewer files held at that moment."""
+
+    def __init__(self, fake, output):
+        super().__init__(fake)
+        self.output, self.seen = output, None
+
+    def run(self, args, *, input=None, cwd=None, timeout=None):
+        cmd = _command(args)
+        if cmd[:1] == [sys.executable]:
+            return self.real.run(args, input=input, cwd=cwd, timeout=timeout)
+        if cmd[:1] == ["claude"] and "RUN_DIR=" in cmd[cmd.index("-p") + 1]:
+            run_dir = Path(re.search(r"RUN_DIR=([^`]+)`", cmd[cmd.index("-p") + 1]).group(1))
+            fdir = run_dir / "findings"
+            self.seen = {p.stem: json.loads(p.read_text()) for p in fdir.glob("*.json")}
+            if self.output is not None:
+                (fdir / "aggregator.json").write_text(json.dumps(self.output))
+        return super().run(args, input=input, cwd=cwd, timeout=timeout)
+
+
+OK = json.dumps({"type": "result", "is_error": False, "result": "done: 1 kept, 0 dropped", "total_cost_usd": 0.25})
+
+
+@pytest.fixture
+def agg(tmp_path, source, monkeypatch):  # noqa: F811 - `source` is the replay tests' fixture
+    """A case, a plugin checkout, and a saved review whose panel is what `context --full` plans for that case."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))  # no user config can change the panel
+    plugin = tmp_path / "plugin"
+    (plugin / "agents").mkdir(parents=True)
+    (plugin / "agents" / "aggregator.md").write_text("---\nname: aggregator\n---\n")
+    case = make_case(source)
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    pctx = _ctx(tmp_path, AggregatingRunner(FakeRunner(), None))
+    repo = build_repo(pctx, case, probe)
+    made = bench._cli_json(pctx, probe.resolve(), repo, "context", "--mode", "local", "--full")
+    saved = {"panel": made["panel"], "chunks": made["chunks"], "root": "/gone",
+             "reviewers": {"skeptic": [AGG_FOUND], "lang-python": [{**AGG_FOUND, "message": "same, worded otherwise"}]},
+             "aggregator": {"findings": [], "dropped": []}}
+    raws = tmp_path / "raws"
+    raws.mkdir()
+    (raws / "pr1.raw.json").write_text(json.dumps(saved))
+    return {"case": case, "plugin": plugin, "raws": raws, "saved": saved}
+
+
+def agg_ctx(tmp_path, output=None):
+    fake = FakeRunner().on(*PROBE, stdout=OK).on_prefix("env", stdout=OK)
+    runner = AggregatingRunner(fake, output if output is not None else {"findings": [{**AGG_FOUND, "reviewers": ["skeptic"]}], "dropped": []})
+    return _ctx(tmp_path, runner), runner, fake
+
+
+def claude_calls(fake):
+    return [c.argv for c in fake.calls if any("RUN_DIR=" in a for a in c.argv)]
+
+
+def test_aggregate_restores_the_saved_findings_and_runs_only_the_aggregator(tmp_path, agg):
+    ctx, runner, fake = agg_ctx(tmp_path)
+    out_raw = tmp_path / "new-raw"
+    done = bench.aggregate_cases(ctx, [agg["case"]], agg["raws"], plugin=agg["plugin"], raw_dir=out_raw)
+    [res] = done["cases"]
+    assert "error" not in res and res["got"] == [AGG_FOUND] and done["cost_usd"] == 0.25
+    assert res["restored"] == {"skeptic": 1, "lang-python": 1} | {m: 0 for m in res["restored"] if m not in ("skeptic", "lang-python")}
+    # the aggregator saw exactly the saved reviewer findings
+    assert runner.seen["skeptic"][0]["message"] == AGG_FOUND["message"] and len(runner.seen["lang-python"]) == 1
+    [argv] = claude_calls(fake)
+    cmd = _command(argv)
+    assert cmd[cmd.index("--plugin-dir") + 1] == str(agg["plugin"].resolve())
+    assert cmd[cmd.index("--allowedTools") + 1:] == list(bench.AGGREGATE_TOOLS)  # no Bash: the aggregator runs no command
+    assert "--strict-mcp-config" in cmd and "code-check:aggregator" in cmd[cmd.index("-p") + 1]
+    raw = json.loads((out_raw / "pr1.raw.json").read_text())
+    assert raw["reviewers"] == agg["saved"]["reviewers"] and raw["aggregator"]["findings"][0]["line"] == 2
+    # the result and raw file export as a replay run's do
+    cases = [{**agg["case"], "bench": {"repo": "https://github.com/o/r", "pr_number": 1, "base": agg["case"]["base"]}}]
+    exported = bench.export([res], cases, out_raw, tmp_path / "export")
+    assert exported["findings"] == {"kept": 1, "raw": 2}
+
+
+def test_a_saved_review_with_another_panel_is_refused_before_the_paid_run(tmp_path, agg):
+    saved = {**agg["saved"], "panel": {**agg["saved"]["panel"], "members": ["skeptic"]}}
+    (agg["raws"] / "pr1.raw.json").write_text(json.dumps(saved))
+    ctx, _, fake = agg_ctx(tmp_path)
+    [res] = bench.aggregate_cases(ctx, [agg["case"]], agg["raws"], plugin=agg["plugin"])["cases"]
+    assert "different panel" in res["error"] and claude_calls(fake) == []
+
+
+def test_findings_that_do_not_ingest_unchanged_are_refused_before_the_paid_run(tmp_path, agg):
+    saved = {**agg["saved"], "reviewers": {"skeptic": [AGG_FOUND, {**AGG_FOUND, "file": "../outside.py"}]}}
+    (agg["raws"] / "pr1.raw.json").write_text(json.dumps(saved))
+    ctx, _, fake = agg_ctx(tmp_path)
+    [res] = bench.aggregate_cases(ctx, [agg["case"]], agg["raws"], plugin=agg["plugin"])["cases"]
+    assert "did not ingest unchanged" in res["error"] and claude_calls(fake) == []
+
+
+def test_saved_findings_that_are_not_a_list_are_refused_before_the_paid_run(tmp_path, agg):
+    saved = {**agg["saved"], "reviewers": {**agg["saved"]["reviewers"], "skeptic": {"findings": "lost"}}}
+    (agg["raws"] / "pr1.raw.json").write_text(json.dumps(saved))
+    ctx, _, fake = agg_ctx(tmp_path)
+    [res] = bench.aggregate_cases(ctx, [agg["case"]], agg["raws"], plugin=agg["plugin"])["cases"]
+    assert "skeptic are not a list" in res["error"] and claude_calls(fake) == []
+
+
+def test_an_aggregator_output_of_null_is_an_error(tmp_path, agg):
+    fake = FakeRunner().on(*PROBE, stdout=OK).on_prefix("env", stdout=OK)
+    runner = AggregatingRunner(fake, None)  # writes no file itself; `run` below writes `null`
+    orig = runner.run
+
+    def run(args, *, input=None, cwd=None, timeout=None):
+        cmd = _command(args)
+        if cmd[:1] == ["claude"] and "RUN_DIR=" in cmd[cmd.index("-p") + 1]:
+            run_dir = Path(re.search(r"RUN_DIR=([^`]+)`", cmd[cmd.index("-p") + 1]).group(1))
+            (run_dir / "findings" / "aggregator.json").write_text("null")
+        return orig(args, input=input, cwd=cwd, timeout=timeout)
+    runner.run = run
+    [res] = bench.aggregate_cases(_ctx(tmp_path, runner), [agg["case"]], agg["raws"], plugin=agg["plugin"])["cases"]
+    assert res["error"] == "aggregator output is not a findings object or list" and "got" not in res
+
+
+def test_raw_output_into_the_saved_reviews_folder_is_refused(tmp_path, agg):
+    ctx, _, fake = agg_ctx(tmp_path)
+    before = (agg["raws"] / "pr1.raw.json").read_text()
+    with pytest.raises(CodeCheckError, match="must differ from --from-raw"):
+        bench.aggregate_cases(ctx, [agg["case"]], agg["raws"], plugin=agg["plugin"], raw_dir=agg["raws"] / ".")
+    assert (agg["raws"] / "pr1.raw.json").read_text() == before and claude_calls(fake) == []
+
+
+def test_a_dry_run_restores_but_calls_no_model(tmp_path, agg):
+    ctx, _, fake = agg_ctx(tmp_path)
+    [res] = bench.aggregate_cases(ctx, [agg["case"]], agg["raws"], plugin=agg["plugin"], dry_run=True)["cases"]
+    assert res["built"] is True and res["restored"]["skeptic"] == 1 and fake.calls == []
+
+
+def test_a_missing_saved_review_or_aggregator_file_is_an_error_and_a_non_plugin_dir_is_refused(tmp_path, agg):
+    ctx, _, _ = agg_ctx(tmp_path)
+    other = {**agg["case"], "name": "pr2"}
+    done = bench.aggregate_cases(ctx, [other, agg["case"]], agg["raws"], plugin=agg["plugin"])
+    assert "no saved review" in done["cases"][0]["error"] and "error" not in done["cases"][1]
+    with pytest.raises(CodeCheckError, match="not a code-check plugin"):
+        bench.aggregate_cases(ctx, [agg["case"]], agg["raws"], plugin=tmp_path)
+    class Silent(AggregatingRunner):
+        def run(self, args, *, input=None, cwd=None, timeout=None):
+            self.output = None  # the aggregator wrote nothing
+            return super().run(args, input=input, cwd=cwd, timeout=timeout)
+    silent = _ctx(tmp_path, Silent(FakeRunner().on(*PROBE, stdout=OK).on_prefix("env", stdout=OK), None))
+    [res] = bench.aggregate_cases(silent, [agg["case"]], agg["raws"], plugin=agg["plugin"])["cases"]
+    assert res["error"] == "the aggregator wrote no findings file" and res["claude"]["cost_usd"] == 0.25
+
+
+def test_each_finding_goes_back_to_the_first_chunk_of_the_member_that_holds_its_file():
+    chunks = [["a.py", "b.py"], ["c.py"], ["d.py"]]
+    assert bench._chunk_of("c.py", chunks, [1, 2, 3]) == 2
+    assert bench._chunk_of("a.py", chunks, [2, 3]) == 2  # a file outside the member's chunks goes to its first chunk
+    assert bench._chunk_of("d.py", chunks, [1, 3]) == 3
+
+
+@pytest.fixture
+def two_files(tmp_path, git_env):
+    """A change to two files, so a tiny chunk size splits it into two chunks."""
+    src = tmp_path / "two"
+    src.mkdir()
+    git(src, "init", "-q", "-b", "main")
+    (src / "a.py").write_text("A = 1\n")
+    (src / "b.py").write_text("B = 1\n")
+    git(src, "add", "-A")
+    git(src, "commit", "-qm", "base")
+    base = git(src, "rev-parse", "HEAD").strip()
+    git(src, "checkout", "-qb", "feature")
+    (src / "a.py").write_text("A = 2\n")
+    (src / "b.py").write_text("B = 2\n")
+    git(src, "commit", "-qam", "change")
+    head = git(src, "rev-parse", "HEAD").strip()
+    diff = git(src, "diff", "--no-color", "--no-ext-diff", f"{base}...{head}")
+    return {"name": "pr1", "repo": "o/r", "clone": str(src), "head": head, "base": base, "diff": diff, "comments": []}
+
+
+def test_a_chunked_review_is_restored_chunk_by_chunk_and_every_finding_reaches_the_aggregator(tmp_path, two_files, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("CODE_CHECK_REVIEW__MAX_CHUNK_CHARS", "1")  # the CLI runs as a subprocess and reads it
+    plugin = tmp_path / "plugin"
+    (plugin / "agents").mkdir(parents=True)
+    (plugin / "agents" / "aggregator.md").write_text("---\nname: aggregator\n---\n")
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    pctx = _ctx(tmp_path, AggregatingRunner(FakeRunner(), None))
+    made = bench._cli_json(pctx, probe.resolve(), build_repo(pctx, two_files, probe), "context", "--mode", "local", "--full")
+    assert len(made["chunks"]) == 2
+    on = {"severity": "warning", "category": "bug", "message": "changed"}
+    reviewers = {"skeptic": [{**on, "file": "a.py", "line": 1}, {**on, "file": "b.py", "line": 1}],
+                 "lang-python": [{**on, "file": "b.py", "line": 1}]}
+    raws = tmp_path / "raws"
+    raws.mkdir()
+    (raws / "pr1.raw.json").write_text(json.dumps({"panel": made["panel"], "chunks": made["chunks"], "reviewers": reviewers}))
+    ctx, runner, fake = agg_ctx(tmp_path)
+    [res] = bench.aggregate_cases(ctx, [two_files], raws, plugin=plugin)["cases"]
+    assert "error" not in res and res["restored"]["skeptic"] == 2 and res["restored"]["lang-python"] == 1
+    assert sorted(f["file"] for f in runner.seen["skeptic"]) == ["a.py", "b.py"] and len(claude_calls(fake)) == 1
+    # a saved item that is not an object is refused before the paid run, not a crash
+    (raws / "pr1.raw.json").write_text(json.dumps({"panel": made["panel"], "chunks": made["chunks"],
+                                                   "reviewers": {**reviewers, "skeptic": [*reviewers["skeptic"], "junk"]}}))
+    ctx, _, fake = agg_ctx(tmp_path)
+    [res] = bench.aggregate_cases(ctx, [two_files], raws, plugin=plugin)["cases"]
+    assert "did not ingest unchanged" in res["error"] and claude_calls(fake) == []
+
+
+def test_the_cli_never_imports_from_the_replayed_checkout(tmp_path):
+    cli = bench._cli(tmp_path)
+    assert cli[cli.index(sys.executable):] == [sys.executable, "-P", "-m", "codecheck"]
