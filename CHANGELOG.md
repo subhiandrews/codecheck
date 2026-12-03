@@ -2,6 +2,11 @@
 
 User-visible changes per release, newest first. Earlier releases: `git log`. The top entry must match `VERSION` (`tests/test_changelog.py`).
 
+## [1.9.8]
+
+### Changed
+- When a missing or wrong value makes a check elsewhere misbehave, the aggregator anchors the finding at that check (when it is in the diff) and names where the value should be set.
+
 ## [1.9.7]
 
 ### Added
