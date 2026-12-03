@@ -397,6 +397,30 @@ def test_findings_that_do_not_ingest_unchanged_are_refused_before_the_paid_run(t
     assert "did not ingest unchanged" in res["error"] and claude_calls(fake) == []
 
 
+def test_saved_findings_that_are_not_a_list_are_refused_before_the_paid_run(tmp_path, agg):
+    saved = {**agg["saved"], "reviewers": {**agg["saved"]["reviewers"], "skeptic": {"findings": "lost"}}}
+    (agg["raws"] / "pr1.raw.json").write_text(json.dumps(saved))
+    ctx, _, fake = agg_ctx(tmp_path)
+    [res] = bench.aggregate_cases(ctx, [agg["case"]], agg["raws"], plugin=agg["plugin"])["cases"]
+    assert "skeptic are not a list" in res["error"] and claude_calls(fake) == []
+
+
+def test_an_aggregator_output_of_null_is_an_error(tmp_path, agg):
+    fake = FakeRunner().on(*PROBE, stdout=OK).on_prefix("env", stdout=OK)
+    runner = AggregatingRunner(fake, None)  # writes no file itself; `run` below writes `null`
+    orig = runner.run
+
+    def run(args, *, input=None, cwd=None, timeout=None):
+        cmd = _command(args)
+        if cmd[:1] == ["claude"] and "RUN_DIR=" in cmd[cmd.index("-p") + 1]:
+            run_dir = Path(re.search(r"RUN_DIR=([^`]+)`", cmd[cmd.index("-p") + 1]).group(1))
+            (run_dir / "findings" / "aggregator.json").write_text("null")
+        return orig(args, input=input, cwd=cwd, timeout=timeout)
+    runner.run = run
+    [res] = bench.aggregate_cases(_ctx(tmp_path, runner), [agg["case"]], agg["raws"], plugin=agg["plugin"])["cases"]
+    assert res["error"] == "aggregator output is not a findings object or list" and "got" not in res
+
+
 def test_a_dry_run_restores_but_calls_no_model(tmp_path, agg):
     ctx, _, fake = agg_ctx(tmp_path)
     [res] = bench.aggregate_cases(ctx, [agg["case"]], agg["raws"], plugin=agg["plugin"], dry_run=True)["cases"]

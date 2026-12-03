@@ -266,6 +266,12 @@ def _restore_reviewers(ctx, workdir: Path, repo: Path, made: dict, reviewers: di
     """Write the saved reviewer findings into the new run folder and ingest them as the review skill does: chunk by
     chunk when the change was reviewed in several, so ingest sees every chunk a member reviewed. Returns the number of
     findings ingest accepted per member, which must equal the saved number."""
+    malformed = sorted(m for m in reviewers if m in made["panel"]["members"]
+                       and not isinstance(reviewers[m].get("findings") if isinstance(reviewers[m], dict) else reviewers[m],
+                                          list))
+    if malformed:
+        # `_items` would read such a value as no findings, and the count check below would then pass
+        raise CodeCheckError(f"saved findings of {', '.join(malformed)} are not a list or a findings object")
     fdir = Path(made["run_dir"]) / "findings"
     fdir.mkdir(exist_ok=True)
     chunks = made.get("chunks") or []
@@ -327,9 +333,14 @@ def aggregate_case(ctx, case: dict, source: dict, workdir: Path, *, plugin: Path
     aggregator = None
     if not path.is_symlink() and path.is_file():
         try:
-            aggregator = json.loads(path.read_text(encoding="utf-8"))
+            loaded = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
             error = error or f"aggregator output is not readable JSON: {e}"
+        else:
+            if isinstance(loaded, dict | list):
+                aggregator = loaded
+            else:  # `null` or a scalar would otherwise leave neither findings nor an error
+                error = error or "aggregator output is not a findings object or list"
     else:
         error = error or "the aggregator wrote no findings file"
     if aggregator is not None:
