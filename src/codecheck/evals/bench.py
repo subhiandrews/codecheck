@@ -375,6 +375,9 @@ def aggregate_cases(ctx, cases: list[dict], source_dir: Path, *, plugin: Path, r
     plugin = Path(plugin).expanduser().resolve()
     if not (plugin / "agents" / "aggregator.md").is_file():
         raise CodeCheckError(f"{plugin} is not a code-check plugin checkout: agents/aggregator.md is missing")
+    if raw_dir is not None and Path(raw_dir).expanduser().resolve() == Path(source_dir).expanduser().resolve():
+        # each new raw file would replace the saved review it was made from
+        raise CodeCheckError("--raw-dir must differ from --from-raw: the new output would overwrite the saved reviews")
     if not dry_run:
         reason = live.unreachable_reason(ctx)
         if reason is not None:

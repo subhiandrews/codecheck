@@ -421,6 +421,14 @@ def test_an_aggregator_output_of_null_is_an_error(tmp_path, agg):
     assert res["error"] == "aggregator output is not a findings object or list" and "got" not in res
 
 
+def test_raw_output_into_the_saved_reviews_folder_is_refused(tmp_path, agg):
+    ctx, _, fake = agg_ctx(tmp_path)
+    before = (agg["raws"] / "pr1.raw.json").read_text()
+    with pytest.raises(CodeCheckError, match="must differ from --from-raw"):
+        bench.aggregate_cases(ctx, [agg["case"]], agg["raws"], plugin=agg["plugin"], raw_dir=agg["raws"] / ".")
+    assert (agg["raws"] / "pr1.raw.json").read_text() == before and claude_calls(fake) == []
+
+
 def test_a_dry_run_restores_but_calls_no_model(tmp_path, agg):
     ctx, _, fake = agg_ctx(tmp_path)
     [res] = bench.aggregate_cases(ctx, [agg["case"]], agg["raws"], plugin=agg["plugin"], dry_run=True)["cases"]
