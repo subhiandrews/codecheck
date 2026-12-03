@@ -264,3 +264,10 @@ def test_aggregator_keeps_defects_that_need_separate_fixes_apart():
     assert "The cross-file and invariant merges below and step 5 are the exceptions" in body
     assert "keep every distinct claim and its evidence in `message`" in body
     assert "Never drop a finding as `out-of-scope` when its problem is in, or caused by, the changed lines" in body
+
+
+def test_aggregator_anchors_a_missing_value_defect_at_the_check_it_breaks():
+    # #162: a defect filed where a value should be set, not at the check that never fires, was not credited.
+    body = render_all(ModelsConfig())["aggregator.md"]
+    assert "makes a check elsewhere misbehave (a condition that never or always fires)" in body
+    assert "anchor it at that check when that line is changed in this diff, otherwise where the value should be set" in body
