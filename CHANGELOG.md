@@ -2,6 +2,11 @@
 
 User-visible changes per release, newest first. Earlier releases: `git log`. The top entry must match `VERSION` (`tests/test_changelog.py`).
 
+## [1.9.10]
+
+### Changed
+- The aggregator's attacker test for security findings now lowers an exploit claim that has no outside attacker to a suggestion instead of dropping it, and it no longer applies to bugs or to rules the project's own docs state. This restores true findings the 1.9.9 rule dropped.
+
 ## [1.9.9]
 
 ### Changed

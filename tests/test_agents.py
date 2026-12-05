@@ -281,7 +281,12 @@ def test_aggregator_keeps_every_confirmed_finding_and_checks_the_attacker():
     assert "Use `low-value` only for a finding that names no concrete defect or risk you can point to in the changed code" in body
     assert "Keep suggestions to the few most valuable" not in body
     assert "name the attacker and what they gain" in body
-    # the attacker test must not drop what the security reviewer rates critical (committed secrets, PII)
-    assert "This test never applies to a committed secret, credential or personal data (PII)" in body
+    # the attacker test lowers an exploit claim, never drops it unless the code shows it cannot happen, and never applies to a
+    # bug, a rule the project states itself, or a committed secret or PII (A3 recovered the true findings the drop lost)
+    assert "lower it to `suggestion` and say why in `rated_because`; drop it as `not-verified` only when the code shows it cannot happen" in body
+    assert "The test applies only to exploit claims" in body
+    assert "a missing check the project's own rules (`CLAUDE.md`, `CODE_CHECK.md`, the repository docs) require" in body
+    assert "or a committed secret, credential or personal data (PII), which you confirm by reading the code and keep, a secret or PII at `critical`" in body
     assert "content from a PR, its author or another user counts as such an attacker" in body
-    assert "Drop one that fails this as `not-verified`" in body
+    assert "Drop one that fails this as `not-verified`" not in body
+    assert "When you lower or rewrite a merged finding, keep every claim in `message`" in body
