@@ -2,6 +2,12 @@
 
 User-visible changes per release, newest first. Earlier releases: `git log`. The top entry must match `VERSION` (`tests/test_changelog.py`).
 
+## [1.9.9]
+
+### Changed
+- The aggregator no longer limits how many suggestions it keeps: it keeps every finding it confirmed in the code (or that two reviewers reported), and drops as low-value only a finding that names no concrete defect.
+- A vulnerability is kept only when the attacker is someone other than the person running the code; committed secrets and personal data are always kept.
+
 ## [1.9.8]
 
 ### Changed
