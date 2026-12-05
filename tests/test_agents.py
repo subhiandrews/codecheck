@@ -277,7 +277,7 @@ def test_aggregator_keeps_every_confirmed_finding_and_checks_the_attacker():
     # A cap on suggestions dropped true findings; security findings need an attacker who is not the person running the code.
     body = render_all(ModelsConfig())["aggregator.md"]
     assert "Never drop a finding to make the review shorter, and there is no limit on how many you keep" in body
-    assert "Keep every finding you confirmed by reading the real code, or that two or more reviewers reported independently" in body
+    assert "Of what survives step 7, keep every finding you confirmed by reading the real code, or that two or more reviewers reported independently" in body
     assert "Use `low-value` only for a finding that names no concrete defect or risk you can point to in the changed code" in body
     assert "Keep suggestions to the few most valuable" not in body
     assert "name the attacker and what they gain" in body
