@@ -282,7 +282,7 @@ def test_aggregator_keeps_every_confirmed_finding_and_checks_the_attacker():
     assert "Keep suggestions to the few most valuable" not in body
     assert "name the attacker and what they gain" in body
     # the attacker test lowers an exploit claim, never drops it unless the code shows it cannot happen, and never applies to a
-    # bug, a rule the project states itself, or a committed secret or PII (A3 recovered the true findings the drop lost)
+    # bug, a rule the project states itself, or a committed secret or PII
     assert "lower it to `suggestion` and say why in `rated_because`; drop it as `not-verified` only when the code shows it cannot happen" in body
     assert "The test applies only to exploit claims" in body
     assert "a missing check the project's own rules (`CLAUDE.md`, `CODE_CHECK.md`, the repository docs) require" in body
