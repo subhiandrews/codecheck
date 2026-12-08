@@ -72,7 +72,7 @@ export function runDoctor({ exec, provider = 'github', target = 'claude', platfo
   if (target === 'claude' && exec('rg', ['--version']).status !== 0) {
     checks.push({
       name: 'ripgrep', ok: true, required: false, warn: true,
-      detail: 'rg not found on PATH; install ripgrep (brew install ripgrep, apt install ripgrep) so reviewers can still search if the copy bundled with Claude Code goes missing',
+      detail: 'rg not found on PATH; install ripgrep (brew install ripgrep, apt install ripgrep) so reviewers can still search if the copy bundled with Claude Code goes missing; if search still fails, set USE_BUILTIN_RIPGREP=0',
     });
   }
   if (target === 'codex' && platform !== 'darwin') {
