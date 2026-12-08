@@ -5,7 +5,7 @@ User-visible changes per release, newest first. Earlier releases: `git log`. The
 ## [1.9.11]
 
 ### Fixed
-- A review whose reviewers could not search the code (for example ripgrep went missing after a Claude Code upgrade) now says so, and is never approved.
+- On Claude Code, a review whose reviewers could not search the code (for example ripgrep went missing after a Claude Code upgrade) now says so, and is never approved.
 - The installer warns when `rg` is not on `PATH`.
 
 ## [1.9.10]
