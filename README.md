@@ -116,7 +116,7 @@ A `CODE_CHECK.md` at the repository root tells the reviewers, in plain prose, wh
 
 - Never force-pushes. Pushes happen only after `address.test_command` passes and only when the remote branch has nothing you lack.
 - Never posts to or approves a draft, never reviews its own PRs, and does not post if the PR head moved while the review ran.
-- Never approves when a reviewer failed or returned invalid output.
+- Never approves when a reviewer failed or returned invalid output, or reported that code search did not run.
 - A thread you pushed back on is never resolved by the tool.
 - Unattended runs use only the tools in `run_pr.*_allowed_tools`, and the defaults include plain `Bash`. Everything in a PR is untrusted text. Keep `review.auto_approve` off and `loop.review_forks` off for repositories that accept outside contributions. Read [Prompt injection and unattended runs](docs/ARCHITECTURE.md#prompt-injection-and-unattended-runs) before relying on the defaults.
 

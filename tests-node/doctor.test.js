@@ -31,6 +31,16 @@ test('missing gh fails; missing claude does not', () => {
   assert.equal(runDoctor({ exec: fakeExec({ claude: false }) }).ok, true);
 });
 
+test('missing ripgrep warns the claude target only and never fails', () => {
+  const result = runDoctor({ exec: fakeExec({ rg: false }) });
+  const rg = result.checks.find((c) => c.name === 'ripgrep');
+  assert.equal(result.ok, true);
+  assert.equal(rg.warn, true);
+  assert.match(rg.detail, /install ripgrep/);
+  assert.ok(!runDoctor({ exec: fakeExec() }).checks.some((c) => c.name === 'ripgrep'));
+  assert.ok(!runDoctor({ exec: fakeExec({ rg: false }), target: 'codex' }).checks.some((c) => c.name === 'ripgrep'));
+});
+
 const names = (provider, opts) => runDoctor({ exec: fakeExec(opts), provider }).checks.map((c) => c.name);
 
 test('the default checks are exactly the GitHub ones and never touch glab', () => {

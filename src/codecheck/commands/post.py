@@ -27,6 +27,8 @@ HELP = "Post the aggregated review (PR mode) or print it (local mode)"
 
 def add_arguments(p) -> None:
     p.add_argument("--run", required=True)
+    p.add_argument("--search-unavailable", action="store_true",
+                   help="a reviewer's search tools did not run: say so in the review and never approve")
 
 
 def _reviewer_findings(run_dir, ingest, meta) -> dict:
@@ -80,7 +82,8 @@ def run(args, ctx) -> dict:
             ctx.state.set(meta["local_key"], meta["fingerprint"])
         unchanged = len(findings) - len(new)
         out = {"mode": "local", "new_count": len(new), "unchanged_count": unchanged, "incomplete": incomplete,
-               "failed_reviewers": failed, "text": render_local(new, unchanged, meta.get("base_warning"))}
+               "failed_reviewers": failed, "search_unavailable": args.search_unavailable,
+               "text": render_local(new, unchanged, meta.get("base_warning"), args.search_unavailable)}
         if meta.get("scope"):
             out["held_back"] = len(held)
         return out
@@ -96,14 +99,15 @@ def run(args, ctx) -> dict:
         return {"posted": False, "stale": True,
                 "reason": f"PR head moved ({meta['head_sha'][:8]} -> {pr.head_sha[:8]}); re-run the review"}
     findings, held = hold_back(findings, meta.get("round"), cfg.review.quiet_after_round)
-    decision = decide(findings, auto_approve=cfg.review.auto_approve, is_draft=pr.is_draft, incomplete=incomplete)
+    decision = decide(findings, auto_approve=cfg.review.auto_approve, is_draft=pr.is_draft, incomplete=incomplete,
+                      search_unavailable=args.search_unavailable)
     already = _already_posted(ctx.provider.list_threads(ref), me)
     plan = plan_review(findings, diff_files, already=already, cap=cfg.review.max_inline_comments)
     inline, not_inline, repeated = plan.inline, plan.not_inline, plan.repeated
     comments = [ReviewComment(a.path, a.line, a.side, comment_body(f, finding_id(f), relocated=a.relocated)) for f, a in inline]
     body = summary_body(meta["run_id"], findings, not_inline, decision,
                         base_warning=meta.get("base_warning"), failed_reviewers=failed,
-                        attribution=cfg.review.attribution)
+                        attribution=cfg.review.attribution, search_unavailable=args.search_unavailable)
     result = ctx.provider.post_review(ref, pr.head_sha, body, comments, decision)
     if incomplete:
         ctx.state.set(f"review-incomplete:{ref}", pr.head_sha)
@@ -120,9 +124,11 @@ def run(args, ctx) -> dict:
     if ctx.shadow is not None:
         ctx.guarded(lambda: record_post(
             ctx.shadow, meta, reviewer_findings=_reviewer_findings(run_dir, ingest, meta), findings=findings,
-            inline_ids={finding_id(f) for f, _ in inline}, decision=decision, incomplete=incomplete, dropped=dropped))
+            inline_ids={finding_id(f) for f, _ in inline}, decision=decision, incomplete=incomplete, dropped=dropped,
+            search_unavailable=args.search_unavailable))
     return {"posted": True, "degraded": result.degraded, "inline": len(comments), "unlisted": len(not_inline),
             "already_posted": repeated, "held_back": len(held), "labeled": labeled,
             "findings": len(findings), "decision": decision.event, "reason": decision.reason,
-            "incomplete": incomplete, "failed_reviewers": failed, "base_warning": meta.get("base_warning"),
+            "incomplete": incomplete, "failed_reviewers": failed, "search_unavailable": args.search_unavailable,
+            "base_warning": meta.get("base_warning"),
             "run_id": meta["run_id"]}

@@ -726,6 +726,18 @@ def test_handoff_dropped_is_empty_without_an_aggregator_list(tmp_path):
     assert handoff_files(ctx, out["run_id"])[1]["dropped"] == []
 
 
+def test_handoff_keeps_that_a_review_had_no_code_search(tmp_path):
+    ctx, _provider, pr = pr_setup(tmp_path)
+    enable_handoff(ctx, tmp_path)
+    out = run_pr_context(ctx, pr)
+    finish_review(ctx, out)
+    call(ctx, "ingest", "--run", out["run_id"])
+    call(ctx, "post", "--run", out["run_id"], "--search-unavailable")
+    call(ctx, "handoff", "--run", out["run_id"])
+    _folder, data = handoff_files(ctx, out["run_id"])
+    assert data["decision"]["search_unavailable"] is True
+
+
 def test_handoff_records_ignored_guidance_from_the_transcript(tmp_path):
     ctx, out = local_run(tmp_path)
     session = tmp_path / "claude" / "projects" / "proj"
