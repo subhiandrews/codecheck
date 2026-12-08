@@ -79,6 +79,14 @@ def test_done_lines_allow_reporting_ignored_guidance():
         assert "ignored guidance" in (REPO / "skills" / skill / "SKILL.md").read_text()
 
 
+def test_done_lines_report_unavailable_search():
+    files = render_all(ModelsConfig())
+    for name in ("skeptic.md", "security.md", "lang-go.md", "aggregator.md"):
+        assert "`; search unavailable: <short reason>`" in files[name]
+    for skill in ("review-local", "review-pr"):
+        assert "`--search-unavailable`" in (REPO / "skills" / skill / "SKILL.md").read_text()
+
+
 def test_reviewer_prompts_read_existing_comments():
     files = render_all(ModelsConfig())
     for name in ("architect.md", "lang-go.md", "security.md", "deep-reviewer.md"):

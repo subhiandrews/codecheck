@@ -39,6 +39,7 @@ def record_post(
     decision: Decision,
     incomplete: bool,
     dropped: Sequence[dict],
+    search_unavailable: bool = False,
 ) -> None:
     run_id = meta["run_id"]
     for reviewer, items in reviewer_findings.items():
@@ -48,6 +49,7 @@ def record_post(
     for f in findings:
         fid = finding_id(f)
         shadow.append(run_id, {"type": "finding", "id": fid, "inline": fid in inline_ids, **f.to_dict()})
-    shadow.append(run_id, {"type": "decision", "event": decision.event, "reason": decision.reason, "incomplete": incomplete})
+    shadow.append(run_id, {"type": "decision", "event": decision.event, "reason": decision.reason, "incomplete": incomplete,
+                           "search_unavailable": search_unavailable})
     for d in dropped:
         shadow.append(run_id, {"type": "dropped", "detail": d})

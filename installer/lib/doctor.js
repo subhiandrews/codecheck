@@ -68,6 +68,13 @@ export function runDoctor({ exec, provider = 'github', target = 'claude', platfo
     const detail = r.status === 127 && NOT_FOUND_HINT[cmd] ? NOT_FOUND_HINT[cmd] : ((r.stdout || r.stderr).trim().split('\n')[0]) || '';
     checks.push({ name, ok: r.status === 0, required, warn: false, detail });
   }
+  // Claude Code ships its own ripgrep, so a system `rg` is only the fallback for when that copy goes missing (#168).
+  if (target === 'claude' && exec('rg', ['--version']).status !== 0) {
+    checks.push({
+      name: 'ripgrep', ok: true, required: false, warn: true,
+      detail: 'rg not found on PATH; install ripgrep (brew install ripgrep, apt install ripgrep) so reviewers can still search if the copy bundled with Claude Code goes missing; if search still fails, set USE_BUILTIN_RIPGREP=0',
+    });
+  }
   if (target === 'codex' && platform !== 'darwin') {
     checks.push({
       name: 'codex platform', ok: true, required: false, warn: true,

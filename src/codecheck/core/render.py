@@ -11,6 +11,11 @@ from codecheck.models import Decision, Finding, Severity
 RUN_MARKER = "<!-- code-check:run:{} -->"
 RUN_PREFIX = RUN_MARKER.split("{}")[0]  # what finds any of our reviews, whatever its run id
 ATTRIBUTION = f"<sub>Reviewed with [code-check](https://github.com/subhiandrews/codecheck) v{__version__} · Apache-2.0</sub>"
+NO_SEARCH = ("Reviewed without code search: the reviewers' search tools did not run, so callers and other code "
+             "outside the diff may be unchecked.")
+# Advice for the machine that ran the review, so it is printed locally and never posted.
+SEARCH_FIX = ("Restart Claude Code; if search still fails, install ripgrep (`rg`) and set USE_BUILTIN_RIPGREP=0. "
+              "Then review again with --force.")
 FINDING_MARKER = re.compile(r"<!-- code-check:finding:([0-9a-f]{12}) -->")
 
 
@@ -62,12 +67,15 @@ def summary_body(
     base_warning: str | None = None,
     failed_reviewers: Sequence[str] = (),
     attribution: bool = False,
+    search_unavailable: bool = False,
 ) -> str:
     counts = Counter(f.severity for f in findings)
     parts = [f"{counts[s]} {s.value}" for s in (Severity.CRITICAL, Severity.WARNING, Severity.SUGGESTION) if counts[s]]
     lines = ["## code-check review", "", ", ".join(parts) if parts else "No issues found."]
     if failed_reviewers:
         lines += ["", f"> Incomplete: no usable output from {', '.join(failed_reviewers)}; this review is not approved."]
+    if search_unavailable:
+        lines += ["", f"> {NO_SEARCH}"]
     if base_warning:
         lines += ["", f"> {base_warning}"]
     if unlisted:
@@ -79,10 +87,13 @@ def summary_body(
     return "\n".join(lines)
 
 
-def render_local(new: Sequence[Finding], unchanged: int, base_warning: str | None = None) -> str:
+def render_local(new: Sequence[Finding], unchanged: int, base_warning: str | None = None,
+                 search_unavailable: bool = False) -> str:
     lines = [f"code-check local review: {len(new)} new, {unchanged} already shown"]
     if base_warning:
         lines.append(f"note: {base_warning}")
+    if search_unavailable:
+        lines.append(f"note: {NO_SEARCH} {SEARCH_FIX}")
     for f in new:
         lines.append(f"[{f.severity.label}] {f.file}:{f.line} ({f.category}) {f.message}")
         if f.suggestion:

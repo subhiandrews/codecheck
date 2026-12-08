@@ -117,6 +117,35 @@ def test_missing_or_invalid_reviewer_makes_review_incomplete_and_never_approves(
     assert ctx.state.get(f"review:{pr.ref}") is None  # a rerun on the same head is still allowed
 
 
+@pytest.mark.parametrize("flags", [(), ("--search-unavailable",)])
+def test_pr_review_without_code_search_says_so_and_is_not_approved(tmp_path, flags):
+    ctx, provider, pr = pr_setup(tmp_path, review=ReviewConfig(auto_approve=True))
+    out = run_pr_context(ctx, pr)
+    finish_review(ctx, out)
+    call(ctx, "ingest", "--run", out["run_id"])
+    _code, res = call(ctx, "post", "--run", out["run_id"], *flags)
+    degraded = bool(flags)
+    assert res["search_unavailable"] is degraded and res["incomplete"] is False
+    assert res["decision"] == ("COMMENT" if degraded else "APPROVE")
+    assert ("without code search" in provider.posted[0]["body"]) is degraded
+    assert "ripgrep" not in provider.posted[0]["body"]
+    assert ctx.state.get(f"review:{pr.ref}") == pr.head_sha  # not retried: search may stay broken
+    (decision,) = [r for r in ctx.shadow.read(out["run_id"]) if r["type"] == "decision"]
+    assert decision["search_unavailable"] is degraded
+
+
+def test_local_review_without_code_search_says_so(tmp_path):
+    _, clone = make_origin_and_clone(tmp_path)
+    ctx = make_ctx(tmp_path, clone)
+    sh(clone, "checkout", "-b", "feat")
+    (clone / "app.py").write_text("x = 1\n")
+    _code, out = call(ctx, "context", "--mode", "local")
+    finish_review(ctx, out)
+    call(ctx, "ingest", "--run", out["run_id"])
+    _code, res = call(ctx, "post", "--run", out["run_id"], "--search-unavailable")
+    assert res["search_unavailable"] is True and "without code search" in res["text"] and "USE_BUILTIN_RIPGREP=0" in res["text"]
+
+
 def test_ingest_lists_findings_files_that_belong_to_no_panel_member(tmp_path):
     """#105: a reviewer that wrote `rust-reviewer.json` is still `missing`, but the stray file is now visible."""
     ctx, _provider, pr = pr_setup(tmp_path, review=ReviewConfig(auto_approve=True))

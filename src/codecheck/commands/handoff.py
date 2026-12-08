@@ -105,7 +105,7 @@ def build_handoff(ctx, run_id: str) -> dict:
         "findings": findings, "dropped": _dropped(aggregator_raw),
         "accounting": _accounting(reviewer_raw, findings, _dropped(aggregator_raw)),
         "ignored_guidance": ignored_guidance,
-        "decision": {k: decision.get(k) for k in ("event", "reason", "incomplete")} if decision else None,
+        "decision": {k: decision.get(k) for k in ("event", "reason", "incomplete", "search_unavailable")} if decision else None,
         "comparison": comparison, "comparison_reason": comparison_reason, "general_comments_reason": general_reason,
         "comparison_mode": comparison_mode, "head_moved": head_moved, "pr_state": pr_state,
         "transcript": transcript, "transcript_reason": transcript_reason, "transcript_files": transcript_files,
