@@ -91,3 +91,4 @@ Records dated before 2026-11-20 were reconstructed from the original design spec
 - [0070-the-aggregator-keeps-every-finding-it-confirmed.md](0070-the-aggregator-keeps-every-finding-it-confirmed.md): The aggregator keeps every finding it confirmed
 - [0071-the-attacker-test-lowers-an-exploit-claim-instead-of-dropping-it.md](0071-the-attacker-test-lowers-an-exploit-claim-instead-of-dropping-it.md): The attacker test lowers an exploit claim instead of dropping it
 - [0072-a-review-without-code-search-is-noted-and-never-approved.md](0072-a-review-without-code-search-is-noted-and-never-approved.md): A review without code search is noted and never approved
+- [0073-address-comments-takes-one-extra-pass-over-late-threads.md](0073-address-comments-takes-one-extra-pass-over-late-threads.md): address-comments takes one extra pass over late threads

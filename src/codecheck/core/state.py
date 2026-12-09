@@ -7,7 +7,7 @@ import os
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -228,6 +228,17 @@ def actionable_threads(threads: Sequence[Thread], me: str) -> list[Thread]:
         t for t in threads
         if not t.is_resolved and not t.is_outdated and t.comments
         and not comment_is_ours(t.comments[-1], me)
+    ]
+
+
+def unanswered_threads(threads: Sequence[Thread], me: str, skipped: Mapping[str, int]) -> list[Thread]:
+    """Unresolved threads where someone else has the last word, outdated ones included: a push can outdate a comment
+    nobody has read. `skipped` maps the threads that were already outdated at the first read to their comment counts; one with
+    nothing new stays left out."""
+    return [
+        t for t in threads
+        if not t.is_resolved and t.comments and not comment_is_ours(t.comments[-1], me)
+        and not (t.is_outdated and skipped.get(t.id) == len(t.comments))
     ]
 
 
