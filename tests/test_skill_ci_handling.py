@@ -35,7 +35,7 @@ def test_address_comments_reruns_a_check_it_judges_unrelated_or_flaky_and_report
 def test_address_comments_reads_the_threads_again_before_it_reports():
     """#186: a warning posted mid-run was never read and the report did not say so."""
     again = _step("address-comments", 13)
-    assert "code-check threads --pr <PR> --recheck <run_id>" in again and "once" in again
+    assert "code-check threads --pr <PR> --recheck <run_id>" in again and "handle them as in steps 4, 5 and 7 to 11, once" in again
     report = _step("address-comments", 14)
     assert "still open" in report and "not evaluated" in report and "checks pending" in report and "failing now" in report
     assert "reviewers" in again and again.index("code-check checks --pr <PR>") < again.index("same `threads` command")
