@@ -2,6 +2,11 @@
 
 User-visible changes per release, newest first. Earlier releases: `git log`. The top entry must match `VERSION` (`tests/test_changelog.py`).
 
+## [1.9.12]
+
+### Fixed
+- `address-comments` reads the review threads again before it reports, handles what arrived while it worked, and says how many are still open and whether checks are still running.
+
 ## [1.9.11]
 
 ### Fixed
