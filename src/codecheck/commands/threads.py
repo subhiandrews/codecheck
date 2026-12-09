@@ -31,7 +31,7 @@ def run(args, ctx) -> dict:
     recheck = args.recheck is not None
     if recheck:
         run_id = check_run_id(args.recheck)
-        baseline = ctx.state.get(key, {}).get(run_id)
+        baseline = dict(ctx.state.get(key, [])).get(run_id)
         if baseline is None:
             raise CodeCheckError(f"no thread list from run {run_id} on {ref}: run `threads` without --recheck first")
         threads = unanswered_threads(all_threads, me, baseline)
@@ -39,7 +39,7 @@ def run(args, ctx) -> dict:
         threads, run_id = actionable_threads(all_threads, me), new_run_id()
         outdated = {t.id: len(t.comments) for t in all_threads if t.is_outdated and not t.is_resolved}
         # One baseline per run, so another read of this PR does not replace it; only the newest are kept.
-        ctx.state.update(key, lambda old: dict([*(old or {}).items(), (run_id, outdated)][-KEPT_BASELINES:]))
+        ctx.state.update(key, lambda old: [*(old or []), [run_id, outdated]][-KEPT_BASELINES:])  # a list: the store sorts dict keys
     reviewers = _reviewers(threads, me)
     if ctx.shadow is not None:
         if not recheck:

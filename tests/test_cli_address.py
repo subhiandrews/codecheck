@@ -113,6 +113,17 @@ def test_threads_recheck_returns_what_is_still_unanswered(tmp_path):
     assert [t["id"] for t in again_out["threads"]] == [t["id"] for t in out["threads"]]
 
 
+def test_threads_recheck_forgets_only_the_oldest_runs(tmp_path, monkeypatch):
+    ctx, _provider, pr, *_ = own_pr_setup(tmp_path)
+    ids = [c * 12 for c in "fedcba"]  # newest sorts first, so age and key order disagree
+    queue = list(ids)
+    monkeypatch.setattr("codecheck.commands.threads.new_run_id", lambda: queue.pop(0))
+    for _ in ids:
+        call(ctx, "threads", "--pr", str(pr.ref))
+    codes = [call(ctx, "threads", "--pr", str(pr.ref), "--recheck", run_id)[0] for run_id in ids]
+    assert codes == [1, 0, 0, 0, 0, 0]
+
+
 def test_commit_requires_paths_and_push_is_gated_by_tests(tmp_path):
     ctx, _provider, pr, clone, origin = own_pr_setup(tmp_path, address=AddressConfig(test_command="false"))
     (clone / "app.py").write_text("x = 1\nrenamed = 2\n")
