@@ -33,7 +33,7 @@ def run(args, ctx) -> dict:
         run_id = check_run_id(args.recheck)
         baseline = dict(ctx.state.get(key, [])).get(run_id)
         if baseline is None:
-            raise CodeCheckError(f"no thread list from run {run_id} on {ref}: run `threads` without --recheck first")
+            raise CodeCheckError(f"no thread list from run {run_id} on {ref}: pass the run_id of this run's first `threads` call (a new read cannot replace it)")
         threads = unanswered_threads(all_threads, me, baseline)
     else:
         threads, run_id = actionable_threads(all_threads, me), new_run_id()
