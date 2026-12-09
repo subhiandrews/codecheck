@@ -1,4 +1,5 @@
 from codecheck.core.state import actionable_threads, unanswered_threads
+from codecheck.errors import CodeCheckError
 from codecheck.models import comment_is_ours
 from codecheck.runids import check_run_id, new_run_id
 from codecheck.shadow.collect import record_thread_findings
@@ -6,6 +7,7 @@ from codecheck.shadow.recorder import record_run
 
 NAME = "threads"
 HELP = "List actionable review threads (unresolved, not outdated, someone else has the last word)"
+KEPT_BASELINES = 5
 
 
 def add_arguments(p) -> None:
@@ -28,10 +30,16 @@ def run(args, ctx) -> dict:
     key = f"address-skipped:{ref}"
     recheck = args.recheck is not None
     if recheck:
-        threads, run_id = unanswered_threads(all_threads, me, ctx.state.get(key, {})), check_run_id(args.recheck)
+        run_id = check_run_id(args.recheck)
+        baseline = ctx.state.get(key, {}).get(run_id)
+        if baseline is None:
+            raise CodeCheckError(f"no thread list from run {run_id} on {ref}: run `threads` without --recheck first")
+        threads = unanswered_threads(all_threads, me, baseline)
     else:
         threads, run_id = actionable_threads(all_threads, me), new_run_id()
-        ctx.state.set(key, {t.id: len(t.comments) for t in all_threads if t.is_outdated and not t.is_resolved})
+        outdated = {t.id: len(t.comments) for t in all_threads if t.is_outdated and not t.is_resolved}
+        # One baseline per run, so another read of this PR does not replace it; only the newest are kept.
+        ctx.state.update(key, lambda old: dict([*(old or {}).items(), (run_id, outdated)][-KEPT_BASELINES:]))
     reviewers = _reviewers(threads, me)
     if ctx.shadow is not None:
         if not recheck:

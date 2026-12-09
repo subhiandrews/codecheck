@@ -106,7 +106,11 @@ def test_threads_recheck_returns_what_is_still_unanswered(tmp_path):
     assert [t["id"] for t in out["threads"]] == ["LATE", "LATE_OUTDATED", "REOPENED", "REPLIED"]
     assert out["open"] == 6 and out["run_id"] == first["run_id"]
     assert [r["type"] for r in ctx.shadow.read(first["run_id"])].count("run") == 1  # no second run record
-    assert call(ctx, "threads", "--pr", str(pr.ref), "--recheck", "")[0] == 1
+    for unknown in ("", "0" * 12):
+        assert call(ctx, "threads", "--pr", str(pr.ref), "--recheck", unknown)[0] == 1
+    call(ctx, "threads", "--pr", str(pr.ref))  # another read of the PR leaves the first run's baseline alone
+    again_out = call(ctx, "threads", "--pr", str(pr.ref), "--recheck", first["run_id"])[1]
+    assert [t["id"] for t in again_out["threads"]] == [t["id"] for t in out["threads"]]
 
 
 def test_commit_requires_paths_and_push_is_gated_by_tests(tmp_path):
