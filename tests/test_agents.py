@@ -197,6 +197,13 @@ def test_rust_owning_reviewers_get_the_lifecycle_checklist_once():
             assert LIFECYCLE_PHRASE not in body, name
 
 
+def test_skeptic_and_architect_get_the_boundary_check_once():
+    files = render_all(ModelsConfig())
+    for name, body in files.items():
+        assert body.count("Boundary check:") == (1 if name in ("skeptic.md", "architect.md") else 0), name
+    assert "every changed caller" in files["skeptic.md"]
+
+
 def test_performance_agent_uses_its_model_and_calibrated_severities():
     files = render_all(ModelsConfig())
     assert frontmatter(files["performance.md"])["model"] == "sonnet"
