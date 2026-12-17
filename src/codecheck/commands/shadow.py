@@ -207,6 +207,8 @@ def run(args, ctx) -> dict:
         return export_public(ctx.shadow, _path(ctx, args.out))
     if args.shadow_cmd == "pull":
         if args.dir:
+            if args.since is not None or args.include_forks:
+                raise CodeCheckError("--since and --include-forks apply to --repo, not --dir")
             return import_dir(ctx.shadow, _path(ctx, args.dir))
         _check_since(args.since)
         return pull_github(ctx.runner, ctx.shadow, args.repo, cwd=ctx.cwd, since_days=args.since,

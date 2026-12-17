@@ -3,9 +3,13 @@
 Artifact contents are untrusted: a fork's PR can change the workflow that uploads them. So by default only artifacts
 of runs whose head repository is the repository itself are fetched, and nothing is copied into place as it is:
 records are read, checked to belong to the run their file names, and written again through the store (scrubbed, 0600).
+Only the record types a CI review writes are kept. Verdicts, outcomes and human comments are never imported (this
+machine records them from GitHub itself), and a run record loses `repo_private`, so an imported run never reaches the
+hand-off queue, which takes only runs recorded as public.
 """
 
 import json
+import math
 import tempfile
 import time
 from collections.abc import Callable
@@ -13,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from codecheck.config import REPO_NAME
+from codecheck.core.state import FileLock
 from codecheck.errors import CodeCheckError
 from codecheck.runids import check_run_id
 from codecheck.shadow.scrub import scrub, scrub_text
@@ -22,6 +27,34 @@ ARTIFACT_PREFIX = "code-check-telemetry-"
 MAX_FILE_BYTES = 50 * 1024 * 1024
 LEDGER = "pulled.json"
 GH_TIMEOUT = 300  # seconds for one gh call: a stalled download must not hang the pull
+MAX_DEPTH = 32  # records are a few levels deep; deeper JSON from an artifact is refused before anything recurses on it
+IMPORT_TYPES = {"run", "reviewer_finding", "finding", "dropped", "decision", "signals", "runtime", "headless_run",
+                "pr_state"}
+IMPORT_MARK = "import"  # the first and last record of an imported run: "started" without "done" is a partial import
+
+
+def _reject_constant(name: str):
+    raise ValueError(f"not JSON: {name}")
+
+
+def _loads(text: str):
+    """Artifact JSON, or None when it does not parse, holds NaN or Infinity, or nests deeper than MAX_DEPTH."""
+    try:
+        data = json.loads(text, parse_constant=_reject_constant)
+    except (ValueError, RecursionError):
+        return None
+    stack = [(data, 1)]
+    while stack:
+        value, depth = stack.pop()
+        if depth > MAX_DEPTH:
+            return None
+        if isinstance(value, dict):
+            stack.extend((v, depth + 1) for v in value.values())
+        elif isinstance(value, list):
+            stack.extend((v, depth + 1) for v in value)
+        elif isinstance(value, float) and not math.isfinite(value):
+            return None  # a float too large for a double parses as inf
+    return data
 
 
 def _run_id(name: str, suffix: str) -> str | None:
@@ -55,10 +88,10 @@ def _import_handoff(shadow: ShadowStore, run_id: str, src: Path) -> int:
         for parent in reversed(dest.relative_to(dest_root).parents[:-1]):
             (dest_root / parent).mkdir(mode=0o700, exist_ok=True)
         if path.suffix == ".json":
-            try:
-                text = json.dumps(scrub(json.loads(text)), indent=2, ensure_ascii=False)
-            except ValueError:
+            data = _loads(text)
+            if data is None:
                 continue
+            text = json.dumps(scrub(data), indent=2, ensure_ascii=False)
         else:
             text = scrub_text(text)
         write_private(dest, text)
@@ -66,46 +99,61 @@ def _import_handoff(shadow: ShadowStore, run_id: str, src: Path) -> int:
     return n
 
 
+def _record(rec, run_id: str) -> dict | None:
+    if not isinstance(rec, dict) or rec.get("run_id") != run_id or rec.get("type") not in IMPORT_TYPES:
+        return None
+    drop = ("schema", "run_id", "repo_private") if rec["type"] == "run" else ("schema", "run_id")
+    out = {k: v for k, v in rec.items() if k not in drop}
+    return {**out, "imported": True} if rec["type"] == "run" else out
+
+
 def import_dir(shadow: ShadowStore, src: Path) -> dict:
     """Import one store folder (an unzipped artifact). A run already in the store is skipped whole, so importing
-    the same folder twice changes nothing."""
+    the same folder twice changes nothing; a run whose earlier import stopped part way is imported again."""
     src = Path(src)
     if src.is_symlink() or not src.is_dir():
         raise CodeCheckError(f"not a directory: {src}")
+    shadow.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lock = FileLock(shadow.root / "pull.lock", stale_after=3600)
+    if not lock.acquire():
+        raise CodeCheckError("another shadow pull is importing into this store")
+    try:
+        return _import_runs(shadow, src)
+    finally:
+        lock.release()
+
+
+def _import_runs(shadow: ShadowStore, src: Path) -> dict:
     runs = skipped = records = 0
     for path in sorted(src.glob("*.jsonl")):
         run_id = _run_id(path.name, ".jsonl")
         text = _text(path) if run_id else None
         if text is None:
             continue
-        if shadow.read(run_id):
+        marks = [r.get("state") for r in shadow.read(run_id) if r.get("type") == IMPORT_MARK]
+        if "started" in marks and "done" not in marks:
+            (shadow.root / f"{run_id}.jsonl").unlink()  # our own partial import: start that run again
+        elif shadow.read(run_id):
             skipped += 1
             continue
-        # The diff, raw outputs and hand-off go first and the records last: a run counts as present once it has
-        # records, so an import that fails part way is retried whole by the next one.
+        kept = [r for r in (_record(_loads(line), run_id) for line in text.splitlines()) if r is not None]
+        if not kept:
+            continue
+        shadow.append(run_id, {"type": IMPORT_MARK, "state": "started"})
         diff = _text(src / f"{run_id}.diff")
         if diff:
             shadow.save_diff(run_id, diff)
         raw = _text(src / f"{run_id}.raw.json")
-        if raw:
-            try:
-                data = json.loads(raw)
-            except ValueError:
-                data = None
-            if isinstance(data, dict):
-                shadow.save_raw(run_id, data)
+        data = _loads(raw) if raw else None
+        if isinstance(data, dict):
+            shadow.save_raw(run_id, data)
         folder = src / f"{run_id}.handoff"
         if folder.is_dir() and not folder.is_symlink():
             _import_handoff(shadow, run_id, folder)
-        for line in text.splitlines():
-            try:
-                rec = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(rec, dict) or rec.get("run_id") != run_id or not isinstance(rec.get("type"), str):
-                continue
-            shadow.append(run_id, {k: v for k, v in rec.items() if k not in ("schema", "run_id")})
-            records += 1
+        for rec in kept:
+            shadow.append(run_id, rec)
+        shadow.append(run_id, {"type": IMPORT_MARK, "state": "done"})
+        records += len(kept)
         runs += 1
     return {"runs": runs, "records": records, "already_present": skipped}
 

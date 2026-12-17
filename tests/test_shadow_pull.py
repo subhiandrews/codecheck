@@ -5,13 +5,15 @@ import pytest
 from clihelp import call, make_ctx
 from fakes import Call, FakeRunner
 
+from codecheck.core.state import FileLock
 from codecheck.errors import CodeCheckError
 from codecheck.runner import CommandResult
 from codecheck.shadow.pull import export_public, import_dir, pull_github
+from codecheck.shadow.queue import claim_next
 from codecheck.shadow.store import ShadowStore
 
 RID = "abcdef012345"
-SECRET = "ghp_" + "Q7" * 20
+LEAK_MARKER = "ghp_" + "Q7" * 20
 
 
 def artifact_dir(root: Path, rid: str = RID) -> Path:
@@ -21,13 +23,13 @@ def artifact_dir(root: Path, rid: str = RID) -> Path:
     src.append(rid, {"type": "finding", "id": "f1", "file": "a.py", "line": 1, "severity": "warning", "inline": True})
     # The store scrubs what it writes, so the artifact's secrets are planted after it, as a hostile upload could.
     with (root / f"{rid}.jsonl").open("a") as fh:
-        fh.write(json.dumps({"type": "dropped", "run_id": rid, "detail": {"message": SECRET}}) + "\n")
-    (root / f"{rid}.diff").write_text(f"diff --git a/a.py b/a.py\n+k = '{SECRET}'\n")
-    (root / f"{rid}.raw.json").write_text(json.dumps({"reviewers": {"skeptic": SECRET}}))
+        fh.write(json.dumps({"type": "dropped", "run_id": rid, "detail": {"message": LEAK_MARKER}}) + "\n")
+    (root / f"{rid}.diff").write_text(f"diff --git a/a.py b/a.py\n+k = '{LEAK_MARKER}'\n")
+    (root / f"{rid}.raw.json").write_text(json.dumps({"reviewers": {"skeptic": LEAK_MARKER}}))
     folder = src.handoff_dir(rid)
     (folder / "handoff.json").write_text(json.dumps({"transcript": True, "signals": None}))
     (folder / "transcript").mkdir()
-    (folder / "transcript" / "s1.jsonl").write_text(f'{{"token": "{SECRET}"}}\n')
+    (folder / "transcript" / "s1.jsonl").write_text(f'{{"token": "{LEAK_MARKER}"}}\n')
     return root
 
 
@@ -52,17 +54,87 @@ def test_import_dir_rewrites_through_the_store_and_is_idempotent(tmp_path):
     plant_escapes(src, tmp_path / "outside")
     dest = ShadowStore(tmp_path / "store")
     assert import_dir(dest, src) == {"runs": 1, "records": 3, "already_present": 0}
-    recs = dest.read(RID)
+    recs = [r for r in dest.read(RID) if r["type"] != "import"]
     assert [r["type"] for r in recs] == ["run", "finding", "dropped"] and recs[0]["ts"] == 5.0
+    assert recs[0]["imported"] is True
     assert dest.read_diff(RID) and dest.read_raw(RID) and dest.has_handoff(RID)
     imported = [p for p in dest.root.rglob("*") if p.is_file()]
-    assert all(SECRET not in p.read_text() for p in imported)  # every file kind is scrubbed on the way in
+    assert all(LEAK_MARKER not in p.read_text() for p in imported)  # every file kind is scrubbed on the way in
     assert all("LOCAL-PRIVATE" not in p.read_text() and p.name != "deep.txt" for p in imported)
     assert not (dest.root / f"{RID}.handoff" / "linkdir").exists()
     assert (dest.root / f"{RID}.jsonl").stat().st_mode & 0o777 == 0o600
     assert not (dest.root / "ffffffffffff.jsonl").exists()
     assert import_dir(dest, src) == {"runs": 0, "records": 0, "already_present": 1}
-    assert len(dest.read(RID)) == 3
+    assert len([r for r in dest.read(RID) if r["type"] != "import"]) == 3
+
+
+def _hostile(tmp_path, lines: list[str]) -> Path:
+    art = tmp_path / "hostile"
+    art.mkdir()
+    (art / f"{RID}.jsonl").write_text("\n".join(lines) + "\n")
+    return art
+
+
+def test_import_keeps_only_ci_record_types_and_never_queues_a_run(tmp_path):
+    rec = {"run_id": RID, "ts": 1.0}
+    art = _hostile(tmp_path, [
+        json.dumps({**rec, "type": "run", "skill": "review-pr", "mode": "pr", "pr": "o/r#1", "repo_private": False}),
+        json.dumps({**rec, "type": "verdict", "thread_id": "T", "verdict": "valid"}),
+        json.dumps({**rec, "type": "outcome", "finding_id": "f1", "resolved": True}),
+        json.dumps({**rec, "type": "human_comment", "id": "c1"}),
+        json.dumps({**rec, "type": "finding", "id": "f1", "inline": True}),
+    ])
+    folder = art / f"{RID}.handoff"
+    folder.mkdir()
+    (folder / "handoff.json").write_text(json.dumps({"transcript": False}))
+    dest = ShadowStore(tmp_path / "store")
+    assert import_dir(dest, art)["records"] == 2
+    recs = [r for r in dest.read(RID) if r["type"] != "import"]
+    assert [r["type"] for r in recs] == ["run", "finding"] and "repo_private" not in recs[0]
+    assert dest.has_handoff(RID) and claim_next(dest, now=10.0)["run"] is None  # imported runs never reach a round
+
+
+def test_import_refuses_deep_or_non_finite_json(tmp_path):
+    deep = "[" * 5000 + "]" * 5000  # past the parser's recursion limit
+    value: list = [1]
+    for _ in range(40):  # past the import's depth limit, well within the parser's
+        value = [value]
+    nested = json.dumps({"run_id": RID, "type": "finding", "id": "f2", "x": value})
+    art = _hostile(tmp_path, [
+        json.dumps({"run_id": RID, "type": "run", "skill": "review-pr"}),
+        deep, nested,
+        '{"run_id": "' + RID + '", "type": "headless_run", "cost_usd": NaN}',
+        '{"run_id": "' + RID + '", "type": "headless_run", "cost_usd": 1e999}',
+    ])
+    (art / f"{RID}.raw.json").write_text(deep)
+    dest = ShadowStore(tmp_path / "store")
+    assert import_dir(dest, art)["records"] == 1
+    assert dest.read_raw(RID) is None
+
+
+def test_a_partial_import_is_imported_again_and_a_local_run_is_left_alone(tmp_path):
+    src = artifact_dir(tmp_path / "art")
+    dest = ShadowStore(tmp_path / "store")
+    dest.append(RID, {"type": "import", "state": "started"})  # an import that stopped part way
+    dest.append(RID, {"type": "run", "skill": "review-pr"})
+    assert import_dir(dest, src)["runs"] == 1
+    types = [r["type"] for r in dest.read(RID)]
+    assert types.count("run") == 1 and types[0] == "import" and dest.read(RID)[-1]["state"] == "done"
+    local = ShadowStore(tmp_path / "local")
+    local.append(RID, {"type": "run", "skill": "review-local"})  # recorded here, no import marks: never replaced
+    assert import_dir(local, src) == {"runs": 0, "records": 0, "already_present": 1}
+    assert len(local.read(RID)) == 1
+
+
+def test_import_refuses_while_another_pull_holds_the_store(tmp_path):
+    dest = ShadowStore(tmp_path / "store")
+    dest.root.mkdir(parents=True)
+    held = FileLock(dest.root / "pull.lock")
+    assert held.acquire()
+    with pytest.raises(CodeCheckError, match="another shadow pull"):
+        import_dir(dest, artifact_dir(tmp_path / "art"))
+    held.release()
+    assert import_dir(dest, tmp_path / "art")["runs"] == 1
 
 
 def test_import_dir_skips_a_symlinked_handoff_folder(tmp_path):
@@ -93,7 +165,7 @@ def test_export_public_keeps_ids_labels_and_counts_only(tmp_path):
         assert gone not in text, gone
     back = ShadowStore(tmp_path / "back")
     assert import_dir(back, tmp_path / "public")["records"] == 3  # run, finding, decision
-    assert [r["type"] for r in back.read(RID)] == ["run", "finding", "decision"]
+    assert [r["type"] for r in back.read(RID) if r["type"] != "import"] == ["run", "finding", "decision"]
 
 
 def test_import_dir_refuses_a_missing_directory(tmp_path):
