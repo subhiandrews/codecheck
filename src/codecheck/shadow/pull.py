@@ -8,7 +8,7 @@ Only the record types a CI review writes are kept. Verdicts, outcomes, human com
 hand-off queue, which takes only runs recorded as public; a timestamp is never later than the import, so an artifact
 cannot make its run the newest one for a PR; and `shadow pull --repo` drops a run that names another repository.
 JSON nested deeper than MAX_DEPTH or holding NaN or Infinity is refused, and so is a record whose names (LABEL_KEYS)
-are not strings; symlinks, and hand-off files more than three
+are neither strings nor null; symlinks, and hand-off files more than three
 levels deep, are skipped. An imported run starts and ends with an `import` record, so one that stopped part way is
 imported again (a run recorded on this machine has none and is never replaced), and one pull imports at a time.
 """
@@ -112,7 +112,7 @@ def _record(rec, run_id: str, now: float) -> dict | None:
         return None
     if not isinstance(rec.get("type"), str) or rec["type"] not in IMPORT_TYPES:
         return None
-    if any(k in rec and not isinstance(rec[k], str) for k in LABEL_KEYS):
+    if any(rec.get(k) is not None and not isinstance(rec[k], str) for k in LABEL_KEYS):  # None: e.g. a local run's pr
         return None
     drop = ("schema", "run_id", "repo_private") if rec["type"] == "run" else ("schema", "run_id")
     out = {k: v for k, v in rec.items() if k not in drop}
@@ -125,10 +125,10 @@ def _record(rec, run_id: str, now: float) -> dict | None:
 def _belongs(records: list[dict], repo: str) -> bool:
     """Every repository or PR a run's records name is `repo` (or a PR of it); GitHub names ignore case."""
     want = repo.casefold()
-    for rec in records:  # _record has already made `repo` and `pr` strings
-        if "repo" in rec and rec["repo"].casefold() != want:
+    for rec in records:  # _record has already made `repo` and `pr` strings or None
+        if isinstance(rec.get("repo"), str) and rec["repo"].casefold() != want:
             return False
-        if "pr" in rec and not rec["pr"].casefold().startswith(f"{want}#"):
+        if isinstance(rec.get("pr"), str) and not rec["pr"].casefold().startswith(f"{want}#"):
             return False
     return True
 

@@ -26,6 +26,7 @@ _DECIDED = ("fixed", "acknowledged", "disputed")
 _NEGATIVE = ("THUMBS_DOWN", "CONFUSED")
 _REVIEW_SKILLS = {"review-pr", "review-local", None}
 MAX_CATEGORIES = 15
+MAX_NUM = 1e12  # no real cost or duration comes near it, so no sum of them can overflow to inf
 
 
 def classify(outcome: dict | None, matched_by_human: bool, pr_state: str | None) -> str:
@@ -64,7 +65,8 @@ def _pct(values: list[float], q: float) -> float | None:
 
 
 def _int(value) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+    """A count from a record; an imported one can be any size, and dividing a huge int by another overflows."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= MAX_NUM else 0
 
 
 def _from_handoff(shadow: ShadowStore, run_id: str) -> dict | None:
@@ -81,7 +83,6 @@ def _from_handoff(shadow: ShadowStore, run_id: str) -> dict | None:
     return signal_counts(signals if isinstance(signals, dict) else None, transcript=bool(data.get("transcript")))
 
 
-MAX_NUM = 1e12  # no real cost or duration comes near it, so no sum of them can overflow to inf
 
 
 def _num(value) -> float | None:

@@ -119,12 +119,13 @@ def test_import_refuses_deep_or_non_finite_json(tmp_path):
         json.dumps({"run_id": RID, "type": "decision", "ts": 10**400}),  # too large for a float: still imported
         json.dumps({"run_id": RID, "type": "finding", "id": "f3", "pr": ["o/r#1"]}),
         json.dumps({"run_id": RID, "type": "finding", "id": 7}), json.dumps({"run_id": RID, "type": "run", "repo": {}}),
+        json.dumps({"run_id": RID, "type": "decision", "event": None}),  # null names are kept: a local run's pr is null
         '{"run_id": "' + RID + '", "type": "headless_run", "cost_usd": NaN}',
         '{"run_id": "' + RID + '", "type": "headless_run", "cost_usd": 1e999}',
     ])
     (art / f"{RID}.raw.json").write_text(deep)
     dest = ShadowStore(tmp_path / "store")
-    assert import_dir(dest, art)["records"] == 2
+    assert import_dir(dest, art)["records"] == 3
     assert dest.read_raw(RID) is None
 
 
@@ -300,3 +301,15 @@ def test_pull_github_reads_a_listing_line_holding_a_unicode_line_separator(tmp_p
     art["note"] = "a\u2028b\u0085c"  # gh prints it unescaped
     out = pull_github(Downloader(json.dumps(art, ensure_ascii=False)), shadow, "o/r", cwd=tmp_path)
     assert out["artifacts"] == 1 and shadow.read("000000000111")
+
+
+def test_a_local_run_survives_export_and_import(tmp_path):
+    store = ShadowStore(tmp_path / "src")
+    store.append(RID, {"type": "run", "skill": "review-local", "mode": "local", "repo": None, "pr": None})
+    export_public(store, tmp_path / "public")
+    dest = ShadowStore(tmp_path / "store")
+    for repo in (None, "o/r"):
+        out = import_dir(dest, tmp_path / "public", repo=repo)
+        assert out["runs"] + out["already_present"] == 1
+    [run] = [r for r in dest.read(RID) if r["type"] == "run"]
+    assert run["skill"] == "review-local" and run["pr"] is None

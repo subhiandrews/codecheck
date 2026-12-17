@@ -148,6 +148,8 @@ def test_report_survives_odd_imported_values(tmp_path):
     seeded = ShadowStore(tmp_path / "seed-only")
     seed(seeded)
     before = build_report(seeded, now=lambda: NOW)["coverage"]["review_runs"]
+    shadow.append("ffffffffffff", {"type": "signals", "transcript": True, "tool_calls": 5, "tool_errors": 10**400})
+    # a huge error count over a few calls: the rate would overflow a float
     report = build_report(shadow, now=lambda: NOW)
     # the list skill is left out; no skill counts, as runs recorded before `skill` existed do; ffff counts
     assert report["coverage"]["review_runs"] == before + 2
