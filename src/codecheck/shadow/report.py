@@ -106,8 +106,9 @@ def build_report(shadow: ShadowStore, *, repo: str | None = None, since_days: fl
     def wanted(rec: dict | None) -> bool:
         if rec is None:
             return False
-        if repo and rec.get("repo") != repo and not str(rec.get("pr") or "").startswith(f"{repo}#"):
-            return False
+        if repo and str(rec.get("repo")).casefold() != repo.casefold() \
+                and not str(rec.get("pr") or "").casefold().startswith(f"{repo.casefold()}#"):
+            return False  # GitHub names ignore case
         ts = rec.get("ts")
         return cutoff is None or (isinstance(ts, (int, float)) and ts >= cutoff)
 

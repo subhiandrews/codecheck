@@ -272,4 +272,10 @@ def test_pull_repo_skips_a_run_that_names_another_repository(tmp_path):
     artifact_dir(other)
     dest = ShadowStore(tmp_path / "store")
     assert import_dir(dest, other, repo="x/y") == {"runs": 0, "records": 0, "already_present": 0, "other_repository": 1}
-    assert not dest.read(RID) and import_dir(dest, other, repo="o/r")["runs"] == 1
+    assert not dest.read(RID) and import_dir(dest, other, repo="O/R")["runs"] == 1  # GitHub names ignore case
+
+
+def test_pull_github_reports_runs_of_another_repository(tmp_path):
+    shadow = ShadowStore(tmp_path / "store")
+    out = pull_github(Downloader(_artifact(10, 111)), shadow, "x/y", cwd=tmp_path)
+    assert out["artifacts"] == 1 and out["runs"] == 0 and out["skipped"] == {"other_repository": 1}

@@ -90,6 +90,7 @@ def test_report_filters_by_repo_and_age(tmp_path):
     shadow.append("cccccccccccc", {"type": "headless_run", "pr": "o/r#7", "ok": True, "cost_usd": 0.5, "ts": NOW - 100})
     shadow.append("dddddddddddd", {"type": "headless_run", "pr": "x/y#1", "ok": True, "cost_usd": 2.0, "ts": NOW - 10 * 86400})
     assert build_report(shadow, repo="o/r", now=lambda: NOW)["cost"]["total_usd"] == 0.5  # matched by the pr's repo
+    assert build_report(shadow, repo="O/R", now=lambda: NOW)["cost"]["total_usd"] == 0.5  # GitHub names ignore case
     assert build_report(shadow, since_days=1, now=lambda: NOW)["cost"]["total_usd"] == 0.5
 
 

@@ -7,6 +7,9 @@ Only the record types a CI review writes are kept. Verdicts, outcomes, human com
 (this machine records them from GitHub itself); a run record loses `repo_private`, so an imported run never reaches the
 hand-off queue, which takes only runs recorded as public; a timestamp is never later than the import, so an artifact
 cannot make its run the newest one for a PR; and `shadow pull --repo` drops a run that names another repository.
+JSON nested deeper than MAX_DEPTH or holding NaN or Infinity is refused; symlinks, and hand-off files more than three
+levels deep, are skipped. An imported run starts and ends with an `import` record, so one that stopped part way is
+imported again (a run recorded on this machine has none and is never replaced), and one pull imports at a time.
 """
 
 import json
@@ -113,11 +116,12 @@ def _record(rec, run_id: str, now: float) -> dict | None:
 
 
 def _belongs(records: list[dict], repo: str) -> bool:
-    """Every repository or PR a run's records name is `repo` (or a PR of it)."""
+    """Every repository or PR a run's records name is `repo` (or a PR of it); GitHub names ignore case."""
+    want = repo.casefold()
     for rec in records:
-        if "repo" in rec and rec["repo"] != repo:
+        if "repo" in rec and str(rec["repo"]).casefold() != want:
             return False
-        if "pr" in rec and not (isinstance(rec["pr"], str) and rec["pr"].startswith(f"{repo}#")):
+        if "pr" in rec and not (isinstance(rec["pr"], str) and rec["pr"].casefold().startswith(f"{want}#")):
             return False
     return True
 
@@ -275,6 +279,8 @@ def pull_github(runner, shadow: ShadowStore, repo: str, *, cwd: Path, since_days
         out["artifacts"] += 1
         out["runs"] += counts["runs"]
         out["records"] += counts["records"]
+        if counts.get("other_repository"):
+            out["skipped"]["other_repository"] = out["skipped"].get("other_repository", 0) + counts["other_repository"]
         done.append(art_id)
         ledger[repo] = done
         write_private(shadow.root / LEDGER, json.dumps(ledger, sort_keys=True))
