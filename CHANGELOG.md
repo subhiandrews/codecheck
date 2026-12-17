@@ -5,12 +5,13 @@ User-visible changes per release, newest first. Earlier releases: `git log`. The
 ## [1.10.0]
 
 ### Changed
-- **Recording is now off by default.** One switch, `telemetry = true` (user config or `CODE_CHECK_TELEMETRY=1`), turns on everything that was shadow mode and hand-off data; with it off nothing is recorded. `shadow.enabled` and `shadow.handoff` still work for now but are deprecated (`doctor` warns). Telemetry never makes a review blind: blind evaluation runs are the separate maintainer setting `shadow.blind`.
+- **Recording is now off by default.** Set `telemetry = true` (user config) or `CODE_CHECK_TELEMETRY=1` to record; `review.learn_guidance` needs it.
+- `shadow.enabled` and `shadow.handoff` are deprecated aliases (`doctor` warns); `shadow.blind` is the separate switch for blind evaluation runs.
 
 ### Added
 - `code-check shadow report [--repo] [--since] [--html]`: coverage, what became of posted findings (fixed, acknowledged, disputed, discussed, ignored), agreement rate, cost, tool errors, by version, with no finding text.
 - `code-check shadow pull --repo OWNER/NAME | --dir DIR`: imports telemetry that CI uploaded as workflow artifacts (fork PRs skipped unless `--include-forks`), and `shadow export-public`: the records a public repository's artifact may carry (ids, labels and counts, no finding text).
-- Each hand-off records tool-call counts as a `signals` record, and `shadow collect` records whether the PR was merged or closed.
+- The report counts tool calls and tool errors per run, and whether each PR was merged or closed.
 
 ## [1.9.12]
 

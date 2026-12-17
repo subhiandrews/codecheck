@@ -79,11 +79,15 @@ class NoCalls:
 
 
 def test_handoff_noop_when_telemetry_off(tmp_path):
-    ctx, out = local_run(tmp_path, handoff=False)
+    # A live store with telemetry off (turned off after context), so the config check itself is what is tested; that
+    # no store exists at all with telemetry off is test_config's test_build_context_records_nothing_by_default.
+    ctx, out = local_run(tmp_path)
+    ctx.config = replace(ctx.config, telemetry=False)
     ctx.provider = NoCalls()
+    before = sorted(ctx.shadow.root.rglob("*"))
     code, res = call(ctx, "handoff", "--run", out["run_id"])
     assert code == 0 and res == {"handoff": False}
-    assert not (tmp_path / "shadow").exists()  # telemetry off: nothing at all is recorded
+    assert not ctx.shadow.has_handoff(out["run_id"]) and sorted(ctx.shadow.root.rglob("*")) == before
 
 
 def test_handoff_is_hidden_from_help_but_parses():
@@ -1064,19 +1068,13 @@ def test_cleanup_leaves_an_existing_handoff_alone(tmp_path):
     assert path.read_text() == before
 
 
-def test_handoff_checks_telemetry_not_only_the_store(tmp_path):
-    ctx, out = local_run(tmp_path)  # a live store, as when telemetry is turned off between context and handoff
-    ctx.config = replace(ctx.config, telemetry=False)
-    ctx.provider = NoCalls()
-    code, res = call(ctx, "handoff", "--run", out["run_id"])
-    assert code == 0 and res == {"handoff": False} and not ctx.shadow.has_handoff(out["run_id"])
-
-
 def test_cleanup_writes_no_handoff_when_telemetry_is_off(tmp_path):
-    ctx, out = local_run(tmp_path, handoff=False)
+    ctx, out = local_run(tmp_path)
+    ctx.config = replace(ctx.config, telemetry=False)
+    before = sorted(ctx.shadow.root.rglob("*"))
     code, res = call(ctx, "cleanup", "--run", out["run_id"])
     assert code == 0 and "handoff" not in res and res["run_dir_removed"] is True
-    assert not (tmp_path / "shadow").exists()
+    assert sorted(ctx.shadow.root.rglob("*")) == before
 
 
 def test_cleanup_still_cleans_up_when_the_handoff_fails(tmp_path, monkeypatch):
