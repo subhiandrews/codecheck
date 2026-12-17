@@ -1,0 +1,180 @@
+import json
+from pathlib import Path
+
+import pytest
+from clihelp import call, make_ctx
+from fakes import Call, FakeRunner
+
+from codecheck.errors import CodeCheckError
+from codecheck.runner import CommandResult
+from codecheck.shadow.pull import export_public, import_dir, pull_github
+from codecheck.shadow.store import ShadowStore
+
+RID = "abcdef012345"
+SECRET = "ghp_" + "Q7" * 20
+
+
+def artifact_dir(root: Path, rid: str = RID) -> Path:
+    """What a CI run uploads: its whole shadow store."""
+    src = ShadowStore(root)
+    src.append(rid, {"type": "run", "skill": "review-pr", "mode": "pr", "pr": "o/r#1", "repo": "o/r", "ts": 5.0})
+    src.append(rid, {"type": "finding", "id": "f1", "file": "a.py", "line": 1, "severity": "warning", "inline": True})
+    # The store scrubs what it writes, so the artifact's secrets are planted after it, as a hostile upload could.
+    with (root / f"{rid}.jsonl").open("a") as fh:
+        fh.write(json.dumps({"type": "dropped", "run_id": rid, "detail": {"message": SECRET}}) + "\n")
+    (root / f"{rid}.diff").write_text(f"diff --git a/a.py b/a.py\n+k = '{SECRET}'\n")
+    (root / f"{rid}.raw.json").write_text(json.dumps({"reviewers": {"skeptic": SECRET}}))
+    folder = src.handoff_dir(rid)
+    (folder / "handoff.json").write_text(json.dumps({"transcript": True, "signals": None}))
+    (folder / "transcript").mkdir()
+    (folder / "transcript" / "s1.jsonl").write_text(f'{{"token": "{SECRET}"}}\n')
+    return root
+
+
+def plant_escapes(root: Path, outside: Path, rid: str = RID) -> None:
+    """Hand-off entries that would copy files from outside the artifact, or nest without limit."""
+    outside.mkdir(exist_ok=True)
+    (outside / "private.txt").write_text("LOCAL-PRIVATE")
+    folder = root / f"{rid}.handoff"
+    (folder / "link.txt").symlink_to(outside / "private.txt")
+    (folder / "linkdir").symlink_to(outside, target_is_directory=True)
+    deep = folder / "a" / "b" / "c"
+    deep.mkdir(parents=True)
+    (deep / "deep.txt").write_text("too deep")
+
+
+def test_import_dir_rewrites_through_the_store_and_is_idempotent(tmp_path):
+    src = artifact_dir(tmp_path / "art")
+    with (src / f"{RID}.jsonl").open("a") as fh:  # a record that claims another run is dropped
+        fh.write(json.dumps({"type": "finding", "run_id": "ffffffffffff", "id": "x"}) + "\n")
+    (src / "ffffffffffff.jsonl").symlink_to(src / f"{RID}.jsonl")  # symlinks are never followed
+    (src / "not-a-run.jsonl").write_text("{}\n")
+    plant_escapes(src, tmp_path / "outside")
+    dest = ShadowStore(tmp_path / "store")
+    assert import_dir(dest, src) == {"runs": 1, "records": 3, "already_present": 0}
+    recs = dest.read(RID)
+    assert [r["type"] for r in recs] == ["run", "finding", "dropped"] and recs[0]["ts"] == 5.0
+    assert dest.read_diff(RID) and dest.read_raw(RID) and dest.has_handoff(RID)
+    imported = [p for p in dest.root.rglob("*") if p.is_file()]
+    assert all(SECRET not in p.read_text() for p in imported)  # every file kind is scrubbed on the way in
+    assert all("LOCAL-PRIVATE" not in p.read_text() and p.name != "deep.txt" for p in imported)
+    assert not (dest.root / f"{RID}.handoff" / "linkdir").exists()
+    assert (dest.root / f"{RID}.jsonl").stat().st_mode & 0o777 == 0o600
+    assert not (dest.root / "ffffffffffff.jsonl").exists()
+    assert import_dir(dest, src) == {"runs": 0, "records": 0, "already_present": 1}
+    assert len(dest.read(RID)) == 3
+
+
+def test_import_dir_skips_a_symlinked_handoff_folder(tmp_path):
+    src = artifact_dir(tmp_path / "art")
+    real = src / f"{RID}.handoff"
+    real.rename(tmp_path / "elsewhere")
+    real.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    dest = ShadowStore(tmp_path / "store")
+    import_dir(dest, src)
+    assert dest.read(RID) and not dest.has_handoff(RID)
+
+
+def test_export_public_keeps_ids_labels_and_counts_only(tmp_path):
+    store = ShadowStore(tmp_path / "store")
+    store.append(RID, {"type": "run", "skill": "review-pr", "mode": "pr", "pr": "o/r#1", "repo": "o/r",
+                       "repo_license": "mit", "tool_version": "1.10.0"})
+    store.append(RID, {"type": "reviewer_finding", "reviewer": "security", "message": "UNPOSTED-VULN", "kept": False})
+    store.append(RID, {"type": "finding", "id": "f1", "file": "a.py", "line": 2, "severity": "warning",
+                       "category": "bug", "inline": True, "message": "POSTED-TEXT", "suggestion": "x"})
+    store.append(RID, {"type": "dropped", "detail": {"message": "UNPOSTED-VULN"}})
+    store.append(RID, {"type": "decision", "event": "COMMENT", "reason": "REASON-TEXT", "incomplete": False})
+    store.append(RID, {"type": "verdict", "thread_id": "T", "verdict": "valid", "reasoning": "PRIVATE"})
+    store.save_diff(RID, "diff --git a/a.py b/a.py\n")
+    out = export_public(store, tmp_path / "public")
+    assert out["runs"] == 1 and sorted(p.name for p in (tmp_path / "public").iterdir()) == [f"{RID}.jsonl"]
+    text = (tmp_path / "public" / f"{RID}.jsonl").read_text()
+    for gone in ("UNPOSTED-VULN", "POSTED-TEXT", "REASON-TEXT", "PRIVATE", "reviewer_finding", "repo_license"):
+        assert gone not in text, gone
+    back = ShadowStore(tmp_path / "back")
+    assert import_dir(back, tmp_path / "public")["records"] == 3  # run, finding, decision
+    assert [r["type"] for r in back.read(RID)] == ["run", "finding", "decision"]
+
+
+def test_import_dir_refuses_a_missing_directory(tmp_path):
+    with pytest.raises(CodeCheckError, match="not a directory"):
+        import_dir(ShadowStore(tmp_path / "s"), tmp_path / "nope")
+
+
+def _artifact(art_id, run, *, name=None, fork=False, expired=False, created="2026-12-01T00:00:00Z", ids=True):
+    wf = {"id": run, **({"repository_id": 1, "head_repository_id": 2 if fork else 1} if ids else {})}
+    return json.dumps({"id": art_id, "name": name or f"code-check-telemetry-{run}-1", "expired": expired,
+                       "created_at": created, "workflow_run": wf})
+
+
+class Downloader(FakeRunner):
+    """`gh run download` writes the artifact into --dir, as the real one does."""
+
+    def __init__(self, listing: str, failing: tuple[str, ...] = ()):
+        super().__init__()
+        self.on_prefix("gh", "api", stdout=listing)
+        self.failing = failing
+        self.timeouts: list = []
+
+    def run(self, args, *, input=None, cwd=None, timeout=None, env=None):
+        self.timeouts.append(timeout)
+        if tuple(args[:3]) != ("gh", "run", "download"):
+            return super().run(args, input=input, cwd=cwd, timeout=timeout, env=env)
+        self.calls.append(Call(tuple(args), input, cwd, env))
+        if args[3] in self.failing:
+            return CommandResult(1, "", "HTTP 500")
+        artifact_dir(Path(args[args.index("--dir") + 1]), rid=f"{int(args[3]):012d}")
+        return CommandResult(0, "", "")
+
+
+def test_pull_github_skips_forks_expired_malformed_and_already_pulled(tmp_path):
+    listing = "\n".join((_artifact(10, 111), _artifact(11, 222, fork=True), _artifact(12, 333, expired=True),
+                         _artifact(13, 444, name="code-check-telemetry-x;rm"), _artifact(14, 555, ids=False), "not json"))
+    shadow = ShadowStore(tmp_path / "store")
+    runner = Downloader(listing)
+    out = pull_github(runner, shadow, "o/r", cwd=tmp_path)
+    assert out["artifacts"] == 1 and out["runs"] == 1
+    assert out["skipped"] == {"fork": 2, "expired": 1, "malformed": 1}  # no repository ids counts as a fork
+    assert shadow.read("000000000111") and set(runner.timeouts) == {300}
+    [download] = [c.argv for c in runner.calls if c.argv[:3] == ("gh", "run", "download")]
+    assert download[:-1] == ("gh", "run", "download", "111", "--repo", "o/r", "--name", "code-check-telemetry-111-1",
+                             "--dir") and download[-1]
+    again = pull_github(Downloader(listing), shadow, "o/r", cwd=tmp_path)
+    assert again["artifacts"] == 0 and again["skipped"]["already_pulled"] == 1
+    forks = pull_github(Downloader(listing), shadow, "o/r", cwd=tmp_path, include_forks=True)
+    assert forks["artifacts"] == 2 and shadow.read("000000000222") and shadow.read("000000000555")
+
+
+def test_pull_github_a_failed_download_is_retried_next_time(tmp_path):
+    shadow = ShadowStore(tmp_path / "store")
+    listing = "\n".join((_artifact(10, 111), _artifact(11, 222)))
+    out = pull_github(Downloader(listing, failing=("111",)), shadow, "o/r", cwd=tmp_path)
+    assert out["artifacts"] == 1 and out["errors"] == [{"artifact": "code-check-telemetry-111-1", "error": "HTTP 500"}]
+    assert shadow.read("000000000222") and not shadow.read("000000000111")
+    again = pull_github(Downloader(listing), shadow, "o/r", cwd=tmp_path)
+    assert again["artifacts"] == 1 and shadow.read("000000000111")
+
+
+def test_pull_github_since_and_listing_errors(tmp_path):
+    shadow = ShadowStore(tmp_path / "store")
+    listing = "\n".join((_artifact(10, 111, created="2020-01-01T00:00:00Z"), _artifact(11, 222, created="garbage"),
+                         _artifact(12, 333, created="2030-03-17T00:00:00Z")))
+    out = pull_github(Downloader(listing), shadow, "o/r", cwd=tmp_path, since_days=7, now=lambda: 1_900_000_000.0)
+    assert out["artifacts"] == 1 and out["skipped"] == {"older": 2} and shadow.read("000000000333")
+    failing = FakeRunner().on_prefix("gh", "api", returncode=1, stderr="HTTP 404")
+    with pytest.raises(CodeCheckError, match="could not list artifacts"):
+        pull_github(failing, shadow, "o/r", cwd=tmp_path)
+
+
+@pytest.mark.parametrize("repo", ["-o/r", "o", "o/r/x", "o/r --jq x", ""])
+def test_pull_github_refuses_a_bad_repo_before_running_gh(tmp_path, repo):
+    runner = FakeRunner()
+    with pytest.raises(CodeCheckError, match="OWNER/NAME"):
+        pull_github(runner, ShadowStore(tmp_path), repo, cwd=tmp_path)
+    assert runner.calls == []
+
+
+def test_cli_pull_dir(tmp_path):
+    ctx = make_ctx(tmp_path, tmp_path)
+    code, out = call(ctx, "shadow", "pull", "--dir", str(artifact_dir(tmp_path / "art")))
+    assert code == 0 and out["runs"] == 1 and ctx.shadow.read(RID)

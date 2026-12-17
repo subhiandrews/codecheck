@@ -11,7 +11,7 @@ python3.14 -m venv ~/.venvs/codecheck-evals       # any venv outside the repo wo
 ~/.venvs/codecheck-evals/bin/python -B -m pytest -q -p no:cacheprovider evals/deepeval
 ```
 
-`--source golden` uses the committed `tests/golden` cases and needs nothing else. `--source store` (the default) reads your own shadow store (`CODE_CHECK_SHADOW_STORE`, default `~/.local/share/code-check/shadow`); it needs the `*.raw.json` files that only runs made with `shadow.handoff = true` write. `--by-version` groups runs by tool version, `--misses` lists each run that misses a target, and `--json FILE` saves the rows.
+`--source golden` uses the committed `tests/golden` cases and needs nothing else. `--source store` (the default) reads your own shadow store (`CODE_CHECK_SHADOW_STORE`, default `~/.local/share/code-check/shadow`); it needs the `*.raw.json` files that only runs made with `telemetry = true` write. `--by-version` groups runs by tool version, `--misses` lists each run that misses a target, and `--json FILE` saves the rows.
 
 ## What is here
 

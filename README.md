@@ -79,7 +79,8 @@ Every subcommand prints exactly one JSON document, errors included. Run `code-ch
 | Address comments | `status`, `workspace`, `threads`, `commit`, `push`, `reply`, `resolve`, `request-review`, `checks`, `check-log`, `rerun-check`, `attempt` |
 | Unattended | `list-work`, `mark-done`, `run-pr --mode review\|babysit --pr REF`, `loop --mode review\|babysit` |
 | Setup | `doctor`, `gen-agents --out agents`, `gen-skills --out codex/skills` |
-| Developer | `shadow` (collect, export-golden, record-verdict), `eval --replay\|--live\|--guidance\|--calibrate\|--history` |
+| Telemetry | `shadow pull --repo R\|--dir D`, `shadow report [--html F]`, `shadow collect --all` (needs `telemetry = true`) |
+| Developer | `shadow` (export-golden, record-verdict), `eval --replay\|--live\|--guidance\|--calibrate\|--history` |
 
 Loops: `/loop 15m /code-check:review-prs`, `/loop 10m /code-check:babysit-prs`, `/loop 2m /code-check:review-local`. Each PR gets one headless `claude -p` process and a failing PR is retried up to 3 attempts per fingerprint; caps are in [CONFIGURATION.md](docs/CONFIGURATION.md).
 
@@ -106,7 +107,11 @@ aggregator = "opus"
 language_experts = "haiku"
 ```
 
-A repository's `.code-check.toml` cannot set `state_dir`, `[run_pr]`, `[feedback]`, `[shadow]`, `[golden]`, `[codex]`, `[codex_models]`, `[codex_reasoning]`, `review.auto_approve`, `review.attribution`, `review.label`, `review.login`, `review.ci_login`, `review.seed_comments`, `loop.review_forks`, `address.test_command` or `deep_reviewer.command`: a repository you review is not trusted to decide what an unattended run may do. Set those in your user file or the environment. After changing `[models]`, re-run the installer or `code-check gen-agents --out agents`. Every key, with defaults: [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+A repository's `.code-check.toml` cannot set `state_dir`, `telemetry`, `[run_pr]`, `[feedback]`, `[shadow]`, `[golden]`, `[codex]`, `[codex_models]`, `[codex_reasoning]`, `review.auto_approve`, `review.attribution`, `review.label`, `review.login`, `review.ci_login`, `review.seed_comments`, `loop.review_forks`, `address.test_command` or `deep_reviewer.command`: a repository you review is not trusted to decide what an unattended run may do. Set those in your user file or the environment. After changing `[models]`, re-run the installer or `code-check gen-agents --out agents`. Every key, with defaults: [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+
+### Telemetry (off by default)
+
+Nothing is recorded unless you set `telemetry = true` in your user config (or `CODE_CHECK_TELEMETRY=1`); set it back to `false` to stop. It never changes a review and is never sent anywhere by the CLI: runs go to a local store (`shadow.store`, scrubbed, 0600). `code-check shadow report [--html F]` sums them up without any finding text: coverage, what became of posted findings and the agreement rate, cost, tool errors, by version. For CI, the action's `telemetry: "true"` uploads the store as a workflow artifact you fetch with `code-check shadow pull`; see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#telemetry).
 
 ### CODE_CHECK.md
 

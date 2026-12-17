@@ -5,7 +5,7 @@ import pytest
 from clihelp import call, make_ctx
 from fakes import FakeProvider
 
-from codecheck.models import PRRef, Thread, ThreadComment
+from codecheck.models import PRRef, PullRequest, Thread, ThreadComment
 from codecheck.shadow.collect import collect_outcomes
 from codecheck.shadow.export import export_golden
 from codecheck.shadow.store import ShadowStore
@@ -100,11 +100,10 @@ def test_cli_collect_export_and_record_verdict(tmp_path):
     assert code == 1 and "verdict" in out["error"]
 
 
-def test_cli_requires_shadow_enabled(tmp_path):
-    ctx = make_ctx(tmp_path, tmp_path)
-    ctx.shadow = None
+def test_cli_requires_telemetry(tmp_path):
+    ctx = make_ctx(tmp_path, tmp_path, telemetry=False)
     code, out = call(ctx, "shadow", "export-golden", "--out", str(tmp_path / "g.jsonl"))
-    assert code == 1 and "disabled" in out["error"]
+    assert code == 1 and "telemetry is off" in out["error"]
 
 
 def _setup(tmp_path, thr):
@@ -281,3 +280,18 @@ def test_export_ignores_withdrawn_bot_feedback_and_names_the_models_that_ran(tmp
     assert row["runtime"] == "codex" and row["models"] == {"skeptic": "gpt-6.2-sol"}
     assert [m["author"] for m in row["misses"]] == ["alice"]
     assert next(f["label"] for f in row["findings"] if f["id"] == "c" * 12) != "confirmed"
+
+
+def test_collect_records_the_pr_state_only_when_it_changes(tmp_path):
+    shadow = ShadowStore(tmp_path)
+    shadow.append("aaaaaaaaaaaa", {"type": "run", "pr": "o/r#7", "repo": "o/r", "mode": "pr"})
+    provider = FakeProvider()
+    provider.prs[REF] = PullRequest(REF, "t", "", "a", "main", "f", "abc", False, "open", "u")
+    collect_outcomes(provider, shadow, REF, "me")
+    collect_outcomes(provider, shadow, REF, "me")
+    provider.prs[REF] = PullRequest(REF, "t", "", "a", "main", "f", "abc", False, "merged", "u")
+    collect_outcomes(provider, shadow, REF, "me")
+    states = [r["state"] for r in shadow.read("aaaaaaaaaaaa") if r.get("type") == "pr_state"]
+    assert states == ["open", "merged"]
+    del provider.prs[REF]  # a failed fetch records nothing and does not stop the collect
+    assert collect_outcomes(provider, shadow, REF, "me")["runs"] == 1

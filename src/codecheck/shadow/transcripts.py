@@ -171,6 +171,31 @@ def extract_signals(paths: Sequence[Path], *, windows: Mapping[Path, tuple[float
     return out
 
 
+def signal_counts(signals: dict | None, *, transcript: bool) -> dict:
+    """The transcript signals as counts only, for the run's shadow record: no error text, paths or tool input,
+    so a summary of the store can leave the machine without the hand-off folder."""
+    record: dict = {"type": "signals", "transcript": transcript and signals is not None}
+    if not signals:
+        return record
+    def count(value) -> int:  # a hand-off may come from an untrusted artifact: anything but an int counts as 0
+        return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+    def items(value) -> list:
+        return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+    errors = items(signals.get("tool_errors"))
+    by_tool: dict[str, int] = {}
+    for e in errors:
+        tool = e.get("tool") if isinstance(e.get("tool"), str) else "unknown"
+        by_tool[tool] = by_tool.get(tool, 0) + 1
+    agents = items(signals.get("agents"))
+    record.update(tool_calls=count(signals.get("tool_calls")), tool_errors=len(errors), tool_errors_by_tool=by_tool,
+                  retries=count(signals.get("retries")), permission_denials=count(signals.get("permission_denials")),
+                  agents=len(agents), turns=sum(count(a.get("turns")) for a in agents),
+                  output_tokens=sum(count(a.get("output_tokens")) for a in agents))
+    return record
+
+
 def _write_scrubbed(dest: Path, name: str, text: str) -> None:
     dest.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(dest, 0o700)

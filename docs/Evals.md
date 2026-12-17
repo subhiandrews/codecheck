@@ -8,7 +8,7 @@ The README is the reference for flags and output shapes. The records in `docs/de
 
 ```mermaid
 flowchart TD
-    reviews["Real reviews<br/>review-pr, review-local<br/>with shadow.handoff = true"] --> handoff["Hand-off folder<br/>findings, raw outputs,<br/>comparison with human comments"]
+    reviews["Real reviews<br/>review-pr, review-local<br/>with telemetry = true"] --> handoff["Hand-off folder<br/>findings, raw outputs,<br/>comparison with human comments"]
     handoff -->|"shadow promote<br/>+ a person checks every label"| golden[("Golden cases<br/>tests/golden")]
     handoff --> rounds["Hand-off rounds<br/>an unattended Claude session<br/>fixes what one hand-off exposed"]
     rounds -->|"adds tests, snippets,<br/>golden cases"| golden
@@ -93,7 +93,7 @@ Gates and hand-off rounds pass `--no-record`, because a gate runs after the comm
 
 The golden cases are not written by hand. They come from real reviews:
 
-1. With `shadow.handoff = true`, a review writes a hand-off folder after it posts: the run, every reviewer's findings, what the aggregator dropped, deterministic signals from the session transcript, and the raw outputs needed to replay it.
+1. With `telemetry = true` (and `shadow.blind = true` for a PR review compared blind with the humans), a review writes a hand-off folder after it posts: the run, every reviewer's findings, what the aggregator dropped, deterministic signals from the session transcript, and the raw outputs needed to replay it.
 2. In PR mode the run is blind. The reviewers never see the PR's existing comments, so their findings can be compared with what humans said independently. That comparison produces matched findings, findings no human raised, and human comments the review missed.
 3. `shadow promote` turns a hand-off into a draft case with automatic labels. A person checks every label and marks the case confirmed, and only then does `--finalize` write it into `tests/golden`. Cases from private or unknown-visibility repositories are refused unless you opt in, because golden cases are committed.
 

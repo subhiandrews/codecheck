@@ -92,3 +92,4 @@ Records dated before 2026-11-20 were reconstructed from the original design spec
 - [0071-the-attacker-test-lowers-an-exploit-claim-instead-of-dropping-it.md](0071-the-attacker-test-lowers-an-exploit-claim-instead-of-dropping-it.md): The attacker test lowers an exploit claim instead of dropping it
 - [0072-a-review-without-code-search-is-noted-and-never-approved.md](0072-a-review-without-code-search-is-noted-and-never-approved.md): A review without code search is noted and never approved
 - [0073-address-comments-takes-one-extra-pass-over-late-threads.md](0073-address-comments-takes-one-extra-pass-over-late-threads.md): address-comments takes one extra pass over late threads
+- [0074-telemetry-is-one-opt-in-switch-and-stays-local.md](0074-telemetry-is-one-opt-in-switch-and-stays-local.md): Telemetry is one opt-in switch and stays local

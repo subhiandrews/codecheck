@@ -39,9 +39,8 @@ def review_run(tmp_path, *, handoff=True, private=False, aggregated=None, thread
     ctx, provider, pr = pr_setup(tmp_path)
     provider.private = private
     provider.license = license
-    if handoff:
-        ctx.config = replace(ctx.config, shadow=replace(ctx.config.shadow, handoff=True))
-        ctx.env = {"CLAUDE_CONFIG_DIR": str(tmp_path / "claude")}
+    if handoff:  # telemetry is on (make_ctx); a golden case needs a blind run
+        ctx.config = replace(ctx.config, shadow=replace(ctx.config.shadow, blind=True))
     out = run_pr_context(ctx, pr)
     finish_review(ctx, out, {"skeptic": [FINDING]}, aggregated or {"findings": [FINDING, FAR], "dropped": []})
     call(ctx, "ingest", "--run", out["run_id"])
@@ -50,9 +49,7 @@ def review_run(tmp_path, *, handoff=True, private=False, aggregated=None, thread
     ids = {r["line"]: r["id"] for r in ctx.shadow.read(out["run_id"]) if r.get("type") == "finding"}
     provider.threads[pr.ref] = threads(ids) if threads else []
     code, res = call(ctx, "handoff", "--run", out["run_id"])
-    assert code == 0 and res["handoff"] is handoff, res
-    if not handoff:  # collect what the hand-off would have, so only the raw outputs are missing
-        call(ctx, "shadow", "collect", "--pr", str(pr.ref))
+    assert code == 0 and res["handoff"] is True, res
     return ctx, pr, out, ids
 
 
@@ -67,10 +64,11 @@ def write(path, data):
 
 def test_draft_requires_raw_outputs(tmp_path):
     ctx, _pr, out, _ids = review_run(tmp_path, handoff=False)
+    (ctx.shadow.root / f"{out['run_id']}.raw.json").unlink()  # as a run from a version without raw outputs
     with pytest.raises(CodeCheckError) as e:
         draft_case(ctx.shadow, out["run_id"])
     assert str(e.value) == (f"no raw outputs recorded for {out['run_id']}: "
-                            "only runs made with shadow.handoff can be promoted")
+                            "only runs recorded with telemetry on can be promoted")
 
 
 def test_draft_requires_a_diff(tmp_path):

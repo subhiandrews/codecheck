@@ -88,7 +88,7 @@ def test_the_config_keys_the_page_names_exist():
 
     known = set(keys(Config))
     named = set(re.findall(r"`((?:models|shadow)\.[a-z_]+)(?:`| =)", DOC))
-    assert {"models.judge", "shadow.handoff"} <= named <= known, named - known
+    assert {"models.judge", "shadow.blind"} <= named <= known, named - known
 
 
 def test_the_claims_about_who_records_and_who_labels_hold():

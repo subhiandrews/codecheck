@@ -14,13 +14,16 @@ from codecheck.shadow.store import ShadowStore
 from codecheck.vcs.git import Git
 
 
-def make_ctx(tmp_path, clone, *, provider=None, runner=None, **config_over) -> AppContext:
-    cfg = replace(Config(), state_dir=str(tmp_path / "state"), shadow=ShadowConfig(True, str(tmp_path / "shadow")), **config_over)
+def make_ctx(tmp_path, clone, *, provider=None, runner=None, telemetry=True, **config_over) -> AppContext:
+    """Telemetry is on unless asked otherwise, as `build_context` makes it: on gives a store, off gives none.
+    Transcripts are looked up under the test's own CLAUDE_CONFIG_DIR, never the real ~/.claude."""
+    cfg = replace(Config(), state_dir=str(tmp_path / "state"), telemetry=telemetry,
+                  shadow=ShadowConfig(store=str(tmp_path / "shadow")), **config_over)
     runner = runner or SubprocessRunner()
     return AppContext(
         config=cfg, runner=runner, provider=provider or FakeProvider(), git=Git(runner, clone),
-        state=StateStore(tmp_path / "state" / "state.json"), shadow=ShadowStore(tmp_path / "shadow"),
-        cwd=Path(clone), env={},
+        state=StateStore(tmp_path / "state" / "state.json"), shadow=ShadowStore(tmp_path / "shadow") if telemetry else None,
+        cwd=Path(clone), env={"CLAUDE_CONFIG_DIR": str(tmp_path / "claude")},
     )
 
 

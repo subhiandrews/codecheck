@@ -31,13 +31,14 @@ def _fake_home(tmp_path, monkeypatch):
 
 
 def enable_handoff(ctx, tmp_path):
-    ctx.config = replace(ctx.config, shadow=replace(ctx.config.shadow, handoff=True))
+    """Telemetry is already on (make_ctx); a blind run is what the hand-off comparison tests need."""
+    ctx.config = replace(ctx.config, shadow=replace(ctx.config.shadow, blind=True))
     ctx.env = {"CLAUDE_CONFIG_DIR": str(tmp_path / "claude")}
 
 
 def local_run(tmp_path, *, handoff=True):
     _, clone = make_origin_and_clone(tmp_path)
-    ctx = make_ctx(tmp_path, clone)
+    ctx = make_ctx(tmp_path, clone, telemetry=handoff)
     if handoff:
         enable_handoff(ctx, tmp_path)
     sh(clone, "checkout", "-b", "feat")
@@ -77,15 +78,12 @@ class NoCalls:
         raise AssertionError(f"provider.{name} used while hand-off is off")
 
 
-def test_handoff_noop_when_flag_off(tmp_path):
+def test_handoff_noop_when_telemetry_off(tmp_path):
     ctx, out = local_run(tmp_path, handoff=False)
-    before = sorted(p.name for p in ctx.shadow.root.iterdir())
     ctx.provider = NoCalls()
     code, res = call(ctx, "handoff", "--run", out["run_id"])
     assert code == 0 and res == {"handoff": False}
-    assert sorted(p.name for p in ctx.shadow.root.iterdir()) == before
-    assert not (ctx.shadow.root / f"{out['run_id']}.handoff").exists()
-    assert ctx.shadow.read_raw(out["run_id"]) is None
+    assert not (tmp_path / "shadow").exists()  # telemetry off: nothing at all is recorded
 
 
 def test_handoff_is_hidden_from_help_but_parses():
@@ -107,7 +105,7 @@ def test_review_pr_skill_reports_blind_context():
     text = (REPO / "skills/review-pr/SKILL.md").read_text()
     step2 = next(ln for ln in text.splitlines() if ln.startswith("2. Run `code-check context --mode pr"))
     assert "If the output contains `blind: true`" in step2
-    assert "did not see" in step2 and "`shadow.handoff` off" in step2
+    assert "did not see" in step2 and "`shadow.blind` off" in step2
 
 
 def test_handoff_local_mode_writes_json_and_md(tmp_path):
@@ -292,6 +290,8 @@ def test_handoff_transcript_missing(tmp_path):
     folder, data = handoff_files(ctx, out["run_id"])
     assert data["transcript"] is False and data["transcript_reason"] and data["signals"] is None
     assert (folder / "handoff.md").exists() and not (folder / "transcript").exists()
+    [rec] = [r for r in ctx.shadow.read(out["run_id"]) if r.get("type") == "signals"]
+    assert rec["transcript"] is False and "tool_calls" not in rec
 
 
 def test_handoff_copies_scrubbed_transcripts_and_signals(tmp_path):
@@ -312,6 +312,9 @@ def test_handoff_copies_scrubbed_transcripts_and_signals(tmp_path):
     folder, data = handoff_files(ctx, out["run_id"])
     assert data["transcript"] is True and data["transcript_files"] == ["s1.jsonl", "agent-1.jsonl"]
     assert data["signals"]["tool_calls"] == 1 and data["signals"]["tool_errors"][0]["tool"] == "Read"
+    [rec] = [r for r in ctx.shadow.read(out["run_id"]) if r.get("type") == "signals"]
+    assert rec["transcript"] is True and rec["tool_calls"] == 1 and rec["tool_errors"] == 1
+    assert rec["tool_errors_by_tool"] == {"Read": 1} and rec["agents"] == 2 and "nope" not in json.dumps(rec)
     copied = folder / "transcript" / "s1.jsonl"
     assert secret not in copied.read_text() and out["run_id"] in copied.read_text()
 
@@ -1061,12 +1064,19 @@ def test_cleanup_leaves_an_existing_handoff_alone(tmp_path):
     assert path.read_text() == before
 
 
-def test_cleanup_writes_no_handoff_when_the_flag_is_off(tmp_path):
+def test_handoff_checks_telemetry_not_only_the_store(tmp_path):
+    ctx, out = local_run(tmp_path)  # a live store, as when telemetry is turned off between context and handoff
+    ctx.config = replace(ctx.config, telemetry=False)
+    ctx.provider = NoCalls()
+    code, res = call(ctx, "handoff", "--run", out["run_id"])
+    assert code == 0 and res == {"handoff": False} and not ctx.shadow.has_handoff(out["run_id"])
+
+
+def test_cleanup_writes_no_handoff_when_telemetry_is_off(tmp_path):
     ctx, out = local_run(tmp_path, handoff=False)
-    before = sorted(p.name for p in ctx.shadow.root.iterdir())
     code, res = call(ctx, "cleanup", "--run", out["run_id"])
     assert code == 0 and "handoff" not in res and res["run_dir_removed"] is True
-    assert sorted(p.name for p in ctx.shadow.root.iterdir()) == before
+    assert not (tmp_path / "shadow").exists()
 
 
 def test_cleanup_still_cleans_up_when_the_handoff_fails(tmp_path, monkeypatch):
@@ -1086,7 +1096,7 @@ def test_cleanup_still_cleans_up_when_the_handoff_fails(tmp_path, monkeypatch):
 
 def test_cleanup_writes_no_handoff_when_the_flag_is_turned_off_after_context(tmp_path):
     ctx, out = local_run(tmp_path)  # context ran with the flag on, so the run asks for a hand-off
-    ctx.config = replace(ctx.config, shadow=replace(ctx.config.shadow, handoff=False))
+    ctx.config = replace(ctx.config, telemetry=False)
     code, res = call(ctx, "cleanup", "--run", out["run_id"])
     assert code == 0 and "handoff" not in res and res["run_dir_removed"] is True
     assert not (ctx.shadow.root / f"{out['run_id']}.handoff").exists()

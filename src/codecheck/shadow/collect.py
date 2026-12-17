@@ -39,6 +39,24 @@ def _own_marker(body: str) -> str | None:
     return matches[-1].group(1)
 
 
+def _note_pr_state(provider, shadow: ShadowStore, ref: PRRef, run_ids: list[str]) -> None:
+    """Record whether the PR is open, merged or closed, once per change, so a finding nobody acted on can be told
+    apart from one whose PR is still open. Best effort: a failed fetch records nothing."""
+    try:
+        state = provider.get_pr(ref).state
+    except Exception:  # noqa: BLE001 - the state is a convenience for the report; collecting goes on without it
+        return
+    if not isinstance(state, str):
+        return
+    last = None
+    for rid in run_ids:
+        for rec in shadow.read(rid):
+            if rec.get("type") == "pr_state":
+                last = rec.get("state")
+    if state != last:
+        shadow.append(run_ids[-1], {"type": "pr_state", "pr": str(ref), "state": state})
+
+
 def collect_outcomes(provider, shadow: ShadowStore, ref: PRRef, me: str) -> dict:
     run_ids = shadow.runs_for_pr(str(ref))
     if not run_ids:
@@ -51,6 +69,7 @@ def collect_outcomes(provider, shadow: ShadowStore, ref: PRRef, me: str) -> dict
                 findings[rec["id"]] = (rid, rec)
                 by_run[rid].append((rid, rec))
     latest_run = run_ids[-1]  # runs_for_pr is chronological
+    _note_pr_state(provider, shadow, ref, run_ids)
     outcomes = humans = 0
     for thread in provider.list_threads(ref):
         if not thread.comments:
