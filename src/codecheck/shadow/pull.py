@@ -3,9 +3,10 @@
 Artifact contents are untrusted: a fork's PR can change the workflow that uploads them. So by default only artifacts
 of runs whose head repository is the repository itself are fetched, and nothing is copied into place as it is:
 records are read, checked to belong to the run their file names, and written again through the store (scrubbed, 0600).
-Only the record types a CI review writes are kept. Verdicts, outcomes and human comments are never imported (this
-machine records them from GitHub itself), and a run record loses `repo_private`, so an imported run never reaches the
-hand-off queue, which takes only runs recorded as public.
+Only the record types a CI review writes are kept. Verdicts, outcomes, human comments and PR states are never imported
+(this machine records them from GitHub itself); a run record loses `repo_private`, so an imported run never reaches the
+hand-off queue, which takes only runs recorded as public; a timestamp is never later than the import, so an artifact
+cannot make its run the newest one for a PR; and `shadow pull --repo` drops a run that names another repository.
 """
 
 import json
@@ -28,8 +29,7 @@ MAX_FILE_BYTES = 50 * 1024 * 1024
 LEDGER = "pulled.json"
 GH_TIMEOUT = 300  # seconds for one gh call: a stalled download must not hang the pull
 MAX_DEPTH = 32  # records are a few levels deep; deeper JSON from an artifact is refused before anything recurses on it
-IMPORT_TYPES = {"run", "reviewer_finding", "finding", "dropped", "decision", "signals", "runtime", "headless_run",
-                "pr_state"}
+IMPORT_TYPES = {"run", "reviewer_finding", "finding", "dropped", "decision", "signals", "runtime", "headless_run"}
 IMPORT_MARK = "import"  # the first and last record of an imported run: "started" without "done" is a partial import
 
 
@@ -72,7 +72,7 @@ def _text(path: Path) -> str | None:
     return path.read_text(encoding="utf-8", errors="replace")
 
 
-def _import_handoff(shadow: ShadowStore, run_id: str, src: Path) -> int:
+def _import_handoff(shadow: ShadowStore, run_id: str, src: Path, *, replace: bool = False) -> int:
     dest_root = shadow.handoff_dir(run_id)
     n = 0
     for path in sorted(src.rglob("*")):
@@ -83,7 +83,7 @@ def _import_handoff(shadow: ShadowStore, run_id: str, src: Path) -> int:
             continue
         text = _text(path)
         dest = dest_root / rel
-        if text is None or dest.exists():
+        if text is None or (dest.exists() and not replace):  # `replace`: redoing our own partial import
             continue
         for parent in reversed(dest.relative_to(dest_root).parents[:-1]):
             (dest_root / parent).mkdir(mode=0o700, exist_ok=True)
@@ -99,19 +99,33 @@ def _import_handoff(shadow: ShadowStore, run_id: str, src: Path) -> int:
     return n
 
 
-def _record(rec, run_id: str) -> dict | None:
+def _record(rec, run_id: str, now: float) -> dict | None:
     if not isinstance(rec, dict) or rec.get("run_id") != run_id:
         return None
     if not isinstance(rec.get("type"), str) or rec["type"] not in IMPORT_TYPES:
         return None
     drop = ("schema", "run_id", "repo_private") if rec["type"] == "run" else ("schema", "run_id")
     out = {k: v for k, v in rec.items() if k not in drop}
+    ts = out.pop("ts", None)
+    if isinstance(ts, (int, float)) and not isinstance(ts, bool) and math.isfinite(ts):
+        out["ts"] = min(ts, now)  # no later than the import; without one the store stamps the import time
     return {**out, "imported": True} if rec["type"] == "run" else out
 
 
-def import_dir(shadow: ShadowStore, src: Path) -> dict:
+def _belongs(records: list[dict], repo: str) -> bool:
+    """Every repository or PR a run's records name is `repo` (or a PR of it)."""
+    for rec in records:
+        if "repo" in rec and rec["repo"] != repo:
+            return False
+        if "pr" in rec and not (isinstance(rec["pr"], str) and rec["pr"].startswith(f"{repo}#")):
+            return False
+    return True
+
+
+def import_dir(shadow: ShadowStore, src: Path, *, repo: str | None = None) -> dict:
     """Import one store folder (an unzipped artifact). A run already in the store is skipped whole, so importing
-    the same folder twice changes nothing; a run whose earlier import stopped part way is imported again."""
+    the same folder twice changes nothing; a run whose earlier import stopped part way is imported again. With `repo`,
+    a run whose records name another repository or one of its PRs is skipped."""
     src = Path(src)
     if src.is_symlink() or not src.is_dir():
         raise CodeCheckError(f"not a directory: {src}")
@@ -120,26 +134,31 @@ def import_dir(shadow: ShadowStore, src: Path) -> dict:
     if not lock.acquire():
         raise CodeCheckError("another shadow pull is importing into this store")
     try:
-        return _import_runs(shadow, src)
+        return _import_runs(shadow, src, repo)
     finally:
         lock.release()
 
 
-def _import_runs(shadow: ShadowStore, src: Path) -> dict:
-    runs = skipped = records = 0
+def _import_runs(shadow: ShadowStore, src: Path, repo: str | None) -> dict:
+    runs = skipped = records = foreign = 0
     for path in sorted(src.glob("*.jsonl")):
         run_id = _run_id(path.name, ".jsonl")
         text = _text(path) if run_id else None
         if text is None:
             continue
         marks = [r.get("state") for r in shadow.read(run_id) if r.get("type") == IMPORT_MARK]
-        if "started" in marks and "done" not in marks:
+        retry = "started" in marks and "done" not in marks
+        if retry:
             (shadow.root / f"{run_id}.jsonl").unlink()  # our own partial import: start that run again
         elif shadow.read(run_id):
             skipped += 1
             continue
-        kept = [r for r in (_record(_loads(line), run_id) for line in text.splitlines()) if r is not None]
+        now = shadow.now()
+        kept = [r for r in (_record(_loads(line), run_id, now) for line in text.splitlines()) if r is not None]
         if not kept:
+            continue
+        if repo and not _belongs(kept, repo):
+            foreign += 1
             continue
         shadow.append(run_id, {"type": IMPORT_MARK, "state": "started"})
         diff = _text(src / f"{run_id}.diff")
@@ -151,13 +170,14 @@ def _import_runs(shadow: ShadowStore, src: Path) -> dict:
             shadow.save_raw(run_id, data)
         folder = src / f"{run_id}.handoff"
         if folder.is_dir() and not folder.is_symlink():
-            _import_handoff(shadow, run_id, folder)
+            _import_handoff(shadow, run_id, folder, replace=retry)
         for rec in kept:
             shadow.append(run_id, rec)
         shadow.append(run_id, {"type": IMPORT_MARK, "state": "done"})
         records += len(kept)
         runs += 1
-    return {"runs": runs, "records": records, "already_present": skipped}
+    out = {"runs": runs, "records": records, "already_present": skipped}
+    return {**out, "other_repository": foreign} if foreign else out
 
 
 # What may leave the runner for a public repository: what the PR already shows, as ids, labels and counts. No
@@ -169,7 +189,6 @@ PUBLIC_FIELDS = {
     "signals": ("transcript", "tool_calls", "tool_errors", "tool_errors_by_tool", "retries", "permission_denials",
                 "agents", "turns", "output_tokens"),
     "headless_run": ("pr", "mode", "ok", "cost_usd", "usage", "duration_s"),
-    "pr_state": ("pr", "state"),
 }
 
 
@@ -252,7 +271,7 @@ def pull_github(runner, shadow: ShadowStore, repo: str, *, cwd: Path, since_days
             if got.returncode != 0:
                 out["errors"].append({"artifact": name, "error": (got.stderr or got.stdout).strip()[:300]})
                 continue
-            counts = import_dir(shadow, Path(tmp))
+            counts = import_dir(shadow, Path(tmp), repo=repo)
         out["artifacts"] += 1
         out["runs"] += counts["runs"]
         out["records"] += counts["records"]

@@ -78,7 +78,9 @@ def _hostile(tmp_path, lines: list[str]) -> Path:
 def test_import_keeps_only_ci_record_types_and_never_queues_a_run(tmp_path):
     rec = {"run_id": RID, "ts": 1.0}
     art = _hostile(tmp_path, [
-        json.dumps({**rec, "type": "run", "skill": "review-pr", "mode": "pr", "pr": "o/r#1", "repo_private": False}),
+        json.dumps({**rec, "type": "run", "skill": "review-pr", "mode": "pr", "pr": "o/r#1", "repo_private": False,
+                    "ts": 4e9}),  # claims to be from the future, to become the newest run of its PR
+        json.dumps({**rec, "type": "pr_state", "pr": "o/r#1", "state": "merged"}),
         json.dumps({**rec, "type": "verdict", "thread_id": "T", "verdict": "valid"}),
         json.dumps({**rec, "type": "outcome", "finding_id": "f1", "resolved": True}),
         json.dumps({**rec, "type": "human_comment", "id": "c1"}),
@@ -87,10 +89,11 @@ def test_import_keeps_only_ci_record_types_and_never_queues_a_run(tmp_path):
     folder = art / f"{RID}.handoff"
     folder.mkdir()
     (folder / "handoff.json").write_text(json.dumps({"transcript": False}))
-    dest = ShadowStore(tmp_path / "store")
+    dest = ShadowStore(tmp_path / "store", now=lambda: 2e9)
     assert import_dir(dest, art)["records"] == 2
     recs = [r for r in dest.read(RID) if r["type"] != "import"]
     assert [r["type"] for r in recs] == ["run", "finding"] and "repo_private" not in recs[0]
+    assert recs[0]["ts"] == 2e9 and recs[1]["ts"] == 1.0
     assert dest.has_handoff(RID) and claim_next(dest, now=10.0)["run"] is None  # imported runs never reach a round
 
 
@@ -118,7 +121,9 @@ def test_a_partial_import_is_imported_again_and_a_local_run_is_left_alone(tmp_pa
     dest = ShadowStore(tmp_path / "store")
     dest.append(RID, {"type": "import", "state": "started"})  # an import that stopped part way
     dest.append(RID, {"type": "run", "skill": "review-pr"})
+    (dest.handoff_dir(RID) / "handoff.json").write_text('{"transcr')  # cut off mid-write
     assert import_dir(dest, src)["runs"] == 1
+    assert json.loads((dest.root / f"{RID}.handoff" / "handoff.json").read_text())["transcript"] is True
     types = [r["type"] for r in dest.read(RID)]
     assert types.count("run") == 1 and types[0] == "import" and dest.read(RID)[-1]["state"] == "done"
     local = ShadowStore(tmp_path / "local")
@@ -211,7 +216,8 @@ def test_pull_github_skips_forks_expired_malformed_and_already_pulled(tmp_path):
     assert shadow.read("000000000111") and set(runner.timeouts) == {300}
     [download] = [c.argv for c in runner.calls if c.argv[:3] == ("gh", "run", "download")]
     assert download[:-1] == ("gh", "run", "download", "111", "--repo", "o/r", "--name", "code-check-telemetry-111-1",
-                             "--dir") and download[-1]
+                             "--dir")
+    assert Path(download[-1]).is_absolute()
     again = pull_github(Downloader(listing), shadow, "o/r", cwd=tmp_path)
     assert again["artifacts"] == 0 and again["skipped"]["already_pulled"] == 1
     forks = pull_github(Downloader(listing), shadow, "o/r", cwd=tmp_path, include_forks=True)
@@ -259,3 +265,11 @@ def test_cli_pull_dir_refuses_repo_only_options(tmp_path):
     for extra in (["--since", "3"], ["--include-forks"]):
         code, out = call(ctx, "shadow", "pull", "--dir", str(art), *extra)
         assert code == 1 and "apply to --repo" in out["error"], extra
+
+
+def test_pull_repo_skips_a_run_that_names_another_repository(tmp_path):
+    other = tmp_path / "other"
+    artifact_dir(other)
+    dest = ShadowStore(tmp_path / "store")
+    assert import_dir(dest, other, repo="x/y") == {"runs": 0, "records": 0, "already_present": 0, "other_repository": 1}
+    assert not dest.read(RID) and import_dir(dest, other, repo="o/r")["runs"] == 1
