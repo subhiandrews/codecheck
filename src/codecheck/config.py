@@ -104,9 +104,10 @@ class DeepReviewerConfig:
 
 @dataclass(frozen=True, slots=True)
 class ShadowConfig:
-    enabled: bool = True
+    enabled: bool = False  # deprecated: true counts as `telemetry = true`
     store: str = "~/.local/share/code-check/shadow"
-    handoff: bool = False
+    handoff: bool = False  # deprecated: true counts as `telemetry = true` plus `shadow.blind = true`
+    blind: bool = False  # maintainer evaluation only: PR reviews hide existing comments (needs telemetry)
 
 
 # Licenses under which a reviewed PR's diff may be committed to the public golden set (lowercase SPDX ids).
@@ -170,6 +171,7 @@ class Config:
     codex_reasoning: CodexReasoningConfig = field(default_factory=CodexReasoningConfig)
     codex: CodexConfig = field(default_factory=CodexConfig)
     deep_reviewer: DeepReviewerConfig = field(default_factory=DeepReviewerConfig)
+    telemetry: bool = False  # the one switch: record runs, hand-offs and outcomes locally; user-only
     shadow: ShadowConfig = field(default_factory=ShadowConfig)
     golden: GoldenConfig = field(default_factory=GoldenConfig)
     address: AddressConfig = field(default_factory=AddressConfig)
@@ -182,7 +184,7 @@ _FREEFORM = {(table, "per_language") for table in ("models", "codex_models", "co
 _REMOVED = {("review", "routing", "max_comment_percent"), ("review", "routing", "docs_min_comment_lines")}
 # Keys (or whole tables) a repository's .code-check.toml may not set.
 REPO_FORBIDDEN = {
-    ("state_dir",), ("run_pr",), ("feedback",), ("shadow",), ("golden",), ("review", "auto_approve"), ("review", "attribution"), ("review", "label"), ("review", "login"), ("review", "ci_login"), ("review", "seed_comments"), ("review", "learn_guidance"), ("loop", "review_forks"), ("loop", "max_babysit_rounds"),
+    ("state_dir",), ("run_pr",), ("feedback",), ("telemetry",), ("shadow",), ("golden",), ("review", "auto_approve"), ("review", "attribution"), ("review", "label"), ("review", "login"), ("review", "ci_login"), ("review", "seed_comments"), ("review", "learn_guidance"), ("loop", "review_forks"), ("loop", "max_babysit_rounds"),
     ("address", "test_command"), ("deep_reviewer", "command"),
     ("codex",), ("codex_models",), ("codex_reasoning",),
 }
@@ -201,6 +203,20 @@ _FALSE = {"0", "false", "no", "off"}
 
 def expand_path(value: str) -> Path:
     return Path(value).expanduser()
+
+
+def telemetry_on(cfg: Config) -> bool:
+    """Whether anything is recorded. Off by default; the deprecated shadow keys still turn it on."""
+    return cfg.telemetry or cfg.shadow.enabled or cfg.shadow.handoff
+
+
+def blind_on(cfg: Config) -> bool:
+    """Whether PR reviews withhold existing comments for an independent comparison (maintainer evaluation only)."""
+    return telemetry_on(cfg) and (cfg.shadow.blind or cfg.shadow.handoff)
+
+
+def deprecated_keys(cfg: Config) -> list[str]:
+    return [f"shadow.{k}" for k in ("enabled", "handoff") if getattr(cfg.shadow, k)]
 
 
 def model_for(models: ModelsConfig | Config, role: str, language: str | None = None, *, runtime: str = "claude") -> str:

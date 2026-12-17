@@ -8,7 +8,7 @@ from codecheck.commands._common import (
     scoped_key,
     write_json,
 )
-from codecheck.config import expand_path, model_for
+from codecheck.config import blind_on, expand_path, model_for, telemetry_on
 from codecheck.core.chunk import chunk_files
 from codecheck.core.diffmap import parse_diff
 from codecheck.core.doccheck import measure
@@ -103,8 +103,8 @@ def _build(args, ctx, run_id, run_dir) -> dict:
     round_info = None
     existing_comments = None
     existing_comments_error = None
-    handoff = cfg.shadow.handoff
-    blind = args.mode == "pr" and handoff
+    handoff = telemetry_on(cfg)
+    blind = args.mode == "pr" and blind_on(cfg)
     meta: dict = {"run_id": run_id, "runtime": "claude", "mode": args.mode, "skill": args.skill or ("review-local" if args.mode == "local" else "review-pr")}
 
     if args.mode == "local":

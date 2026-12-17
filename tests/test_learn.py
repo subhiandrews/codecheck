@@ -229,7 +229,7 @@ def test_apply_never_writes_through_a_symlink(tmp_path):
 def test_evidence_without_shadow_recording_says_why(tmp_path):
     ctx, _ = _ctx(tmp_path, learn_guidance=True)
     out = call(replace(ctx, shadow=None), "guidance", "evidence")[1]
-    assert out["enabled"] is True and out["proposable"] is False and "shadow" in out["reason"]
+    assert out["enabled"] is True and out["proposable"] is False and "telemetry" in out["reason"]
 
 
 # --- patch mode: `--base REF --run RUN_ID` proposes against a git ref and writes a patch into the run directory ---

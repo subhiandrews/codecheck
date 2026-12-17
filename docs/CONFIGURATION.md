@@ -57,10 +57,12 @@ judge = "opus"                # `eval --calibrate` only: the model that judges f
 enabled = false                # the slot exists; if it is off or unreachable the review is unaffected
 command = ""
 
+telemetry = false              # the one switch: record runs, hand-offs and outcomes in the local store (user config or CODE_CHECK_TELEMETRY only)
+
 [shadow]
-enabled = true
-store = "~/.local/share/code-check/shadow"
-handoff = false                # record hand-off data even when shadow.enabled is false (user config or CODE_CHECK_SHADOW__HANDOFF only)
+store = "~/.local/share/code-check/shadow"   # where telemetry is written
+blind = false                  # maintainer evaluation only: with telemetry on, PR reviews hide existing comments
+# enabled, handoff             # deprecated: either one set to true still turns telemetry on (handoff also sets blind); `doctor` warns
 
 [golden]                       # user config or environment only
 licenses = ["mit", "apache-2.0", "bsd-2-clause", "bsd-3-clause", "isc", "0bsd", "unlicense"]   # `shadow promote --finalize` refuses a repository under any other license
@@ -110,6 +112,6 @@ Regenerate the Codex skill templates from a checkout with `code-check gen-skills
 
 Each posted PR review ends its summary comment with one small line saying it was made with code-check, which version, and under Apache-2.0, and linking this repository. Inline comments never carry it. After posting, the PR gets the `code-check` label (GitHub creates it if missing); labeling is best-effort, so a reviewer without triage rights still posts the review and `post` reports `labeled: false`. Set `review.attribution = false` or `review.label = ""` in your user config to turn either off; a repository cannot change them.
 
-## Shadow and golden settings (user config or environment only)
+## Telemetry, shadow and golden settings (user config or environment only)
 
-`[shadow]` and `[golden]` are listed in the block above. `shadow.enabled` records runs locally, `shadow.store` is where, `shadow.handoff` also records hand-off data (see [MAINTAINING.md](MAINTAINING.md#shadow-mode)), and `golden.licenses` lists the licenses whose diffs may be promoted to golden cases. A repository's `.code-check.toml` cannot set any of them.
+`telemetry` is off by default and is the only switch: with it off nothing is recorded, not even locally, and with it on every run, its hand-off folder and later outcomes go to `shadow.store` (see [ARCHITECTURE.md](ARCHITECTURE.md#telemetry)). Telemetry never changes a review. `shadow.blind` is for maintainers comparing reviews with humans: with telemetry on, PR reviews hide the PR's existing comments from the reviewers, so they may repeat a human's point (see [MAINTAINING.md](MAINTAINING.md#shadow-mode)). `shadow.enabled` and `shadow.handoff` are deprecated: until a later release removes them, setting either to `true` still turns telemetry on, `shadow.handoff = true` also sets `shadow.blind`, and `code-check doctor` warns. `golden.licenses` lists the licenses whose diffs may be promoted to golden cases. A repository's `.code-check.toml` cannot set `telemetry` or any of these.

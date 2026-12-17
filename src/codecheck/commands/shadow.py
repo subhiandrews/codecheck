@@ -1,4 +1,5 @@
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -8,6 +9,8 @@ from codecheck.runids import check_run_id
 from codecheck.shadow.collect import collect_outcomes
 from codecheck.shadow.export import export_golden
 from codecheck.shadow.promote import draft_case, finalize_case
+from codecheck.shadow.pull import export_public, import_dir, pull_github
+from codecheck.shadow.report import build_report, render_html
 from codecheck.shadow.scrub import scrub
 from codecheck.shadow.store import write_private
 from codecheck.shadow.synthesize import (
@@ -17,7 +20,7 @@ from codecheck.shadow.synthesize import (
 )
 
 NAME = "shadow"
-HELP = "Shadow-mode data: collect human feedback, export a golden set, record verdicts"
+HELP = "Telemetry data: collect human feedback, pull CI artifacts, report, export a golden set, record verdicts"
 VERDICTS = {"valid", "partial", "incorrect", "unclear", "preference", "out_of_scope"}
 _VERDICT_FIELDS = ("thread_id", "verdict", "reasoning", "action", "commit")
 
@@ -32,6 +35,18 @@ def add_arguments(p) -> None:
     e.add_argument("--out", required=True)
     v = sub.add_parser("record-verdict", help="record address-comments verdicts (JSON list on stdin)")
     v.add_argument("--run", required=True)
+    pl = sub.add_parser("pull", help="import telemetry that CI runs uploaded as artifacts")
+    src = pl.add_mutually_exclusive_group(required=True)
+    src.add_argument("--repo", help="OWNER/NAME on GitHub: download its code-check-telemetry artifacts with gh")
+    src.add_argument("--dir", help="import an unzipped artifact folder (any host, e.g. a GitLab job artifact)")
+    pl.add_argument("--since", type=float, default=None, help="with --repo, only artifacts from the last DAYS days")
+    pl.add_argument("--include-forks", action="store_true", help="with --repo, also import artifacts of fork PRs (untrusted)")
+    ep = sub.add_parser("export-public", help="write the records a public CI artifact may carry: ids, labels, counts")
+    ep.add_argument("--out", required=True)
+    rp = sub.add_parser("report", help="summarise coverage, finding outcomes, cost and tool failures")
+    rp.add_argument("--repo", default=None, help="only this OWNER/NAME")
+    rp.add_argument("--since", type=float, default=None, help="only runs from the last DAYS days")
+    rp.add_argument("--html", default=None, help="also write a static HTML report to this path")
     # Developer tooling for hand-off runs, hidden from help like `handoff` (a `help=` would print "==SUPPRESS==").
     pr = sub.add_parser("promote")
     mode = pr.add_mutually_exclusive_group(required=True)
@@ -47,7 +62,7 @@ def add_arguments(p) -> None:
     pr.add_argument("--allow", action="append", default=[], help="with --check-synthetic, accept this shared term as generic")
     pr.add_argument("--force", action="store_true", help="with --finalize, overwrite an existing case with different content")
     pr.add_argument("--dest", default=None, help="golden case directory (default: the plugin repository's tests/golden)")
-    sub.metavar = "{collect,export-golden,record-verdict}"
+    sub.metavar = "{collect,export-golden,record-verdict,pull,report,export-public}"
 
 
 def _prs_in_store(shadow) -> list[str]:
@@ -76,6 +91,11 @@ def _record_verdicts(args, ctx) -> dict:
     for item in items:
         ctx.shadow.append(args.run, {"type": "verdict", **{k: item[k] for k in _VERDICT_FIELDS if k in item}})
     return {"recorded": len(items)}
+
+
+def _check_since(days: float | None) -> None:
+    if days is not None and not (math.isfinite(days) and days > 0):
+        raise CodeCheckError("--since must be a positive number of days")
 
 
 def _path(ctx, value: str) -> Path:
@@ -154,7 +174,7 @@ def _promote(args, ctx) -> dict:
     if not args.out:
         raise CodeCheckError("promote --run needs --out <draft path>")
     if ctx.shadow is None:
-        raise CodeCheckError("shadow mode is disabled (shadow.enabled = false)")
+        raise CodeCheckError("telemetry is off: set telemetry = true in your user config")
     case = draft_case(ctx.shadow, check_run_id(args.run))
     out = _path(ctx, args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -169,11 +189,30 @@ def run(args, ctx) -> dict:
     if args.shadow_cmd == "promote":
         return _promote(args, ctx)
     if ctx.shadow is None:
-        raise CodeCheckError("shadow mode is disabled (shadow.enabled = false)")
+        raise CodeCheckError("telemetry is off: set telemetry = true in your user config")
     if args.shadow_cmd == "export-golden":
         return {"exported": export_golden(ctx.shadow, args.out), "out": args.out}
     if args.shadow_cmd == "record-verdict":
         return _record_verdicts(args, ctx)
+    if args.shadow_cmd == "report":
+        _check_since(args.since)
+        report = build_report(ctx.shadow, repo=args.repo, since_days=args.since)
+        if args.html:
+            out = _path(ctx, args.html)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            write_private(out, render_html(report))
+            report["html"] = str(out)
+        return report
+    if args.shadow_cmd == "export-public":
+        return export_public(ctx.shadow, _path(ctx, args.out))
+    if args.shadow_cmd == "pull":
+        if args.dir:
+            if args.since is not None or args.include_forks:
+                raise CodeCheckError("--since and --include-forks apply to --repo, not --dir")
+            return import_dir(ctx.shadow, _path(ctx, args.dir))
+        _check_since(args.since)
+        return pull_github(ctx.runner, ctx.shadow, args.repo, cwd=ctx.cwd, since_days=args.since,
+                           include_forks=args.include_forks)
     me = ctx.provider.whoami()
     if args.pr:
         return collect_outcomes(ctx.provider, ctx.shadow, ctx.resolve_ref(args.pr), me)

@@ -94,7 +94,7 @@ def draft_case(shadow: ShadowStore, run_id: str) -> dict:
     """A golden case for a hand-off run with `label_status: "auto"`, for a human to check and confirm."""
     raw = shadow.read_raw(run_id)
     if raw is None:
-        raise CodeCheckError(f"no raw outputs recorded for {run_id}: only runs made with shadow.handoff can be promoted")
+        raise CodeCheckError(f"no raw outputs recorded for {run_id}: only runs recorded with telemetry on can be promoted")
     diff = shadow.read_diff(run_id)
     if not diff:
         raise CodeCheckError(f"no diff recorded for {run_id}: there is nothing to replay the findings against")

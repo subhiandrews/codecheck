@@ -1,4 +1,4 @@
-"""Write a run's hand-off files (and raw outputs) to the shadow store. Invisible unless `shadow.handoff` is on."""
+"""Write a run's hand-off files (and raw outputs) to the shadow store. Invisible unless `telemetry` is on."""
 
 import argparse
 import json
@@ -12,6 +12,7 @@ from codecheck.commands._common import (
     load_meta,
     read_json,
 )
+from codecheck.config import telemetry_on
 from codecheck.core.diffmap import parse_diff
 from codecheck.core.findings import finding_id, validate_findings
 from codecheck.core.pipeline import finalize_findings
@@ -35,6 +36,7 @@ from codecheck.shadow.transcripts import (
     extract_signals,
     find_codex_transcript,
     find_transcript,
+    signal_counts,
     subagent_transcripts,
 )
 
@@ -47,7 +49,7 @@ def add_arguments(p) -> None:
 
 
 def run(args, ctx) -> dict:
-    if not ctx.config.shadow.handoff or ctx.shadow is None:
+    if not telemetry_on(ctx.config) or ctx.shadow is None:
         return {"handoff": False}  # no files, no provider calls: a run with the flag off shows no sign of hand-off
     try:
         return build_handoff(ctx, check_run_id(args.run))
@@ -113,6 +115,7 @@ def build_handoff(ctx, run_id: str) -> dict:
     handoff = scrub(handoff)  # structurally, so the JSON stays valid
     write_private(folder / "handoff.json", json.dumps(handoff, indent=2, ensure_ascii=False))
     write_private(folder / "handoff.md", scrub_text(render_markdown(handoff)))
+    ctx.guarded(ctx.shadow.append, run_id, signal_counts(signals, transcript=bool(transcript)))
     return {"handoff": True, "dir": str(folder), "pr_url": pr_url, "transcript": transcript,
             "comparison": True if comparison is not None else comparison_reason}
 

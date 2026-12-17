@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from codecheck import __version__, commands
-from codecheck.config import Config, expand_path, load_config
+from codecheck.config import Config, expand_path, load_config, telemetry_on
 from codecheck.core.state import StateStore
 from codecheck.errors import CodeCheckError, ConfigError
 from codecheck.models import PRRef
@@ -117,7 +117,7 @@ def build_context(
         except CodeCheckError:
             remote_url = ""  # no remote to look at: keep the configured provider
         provider = get_provider(detect_provider(config.provider, remote_url), runner, cwd, config.review.login)
-    shadow = ShadowStore(expand_path(config.shadow.store)) if config.shadow.enabled or config.shadow.handoff else None
+    shadow = ShadowStore(expand_path(config.shadow.store)) if telemetry_on(config) else None
     state = StateStore(expand_path(config.state_dir) / "state.json")
     return AppContext(config, runner, provider, git, state, shadow, cwd, env, home)
 

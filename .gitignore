@@ -10,3 +10,4 @@ build/
 .worktrees/
 evals/deepeval/results/
 .idea/
+.playwright-mcp/

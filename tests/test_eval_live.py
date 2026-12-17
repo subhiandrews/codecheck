@@ -209,7 +209,7 @@ def test_run_snippet_builds_isolated_argv(tmp_path):
     w = str(workdir.resolve())
     n = len(UNSET_GIT_REPO_VARS)
     assert argv[:n + 4] == ("env", *UNSET_GIT_REPO_VARS, f"CODE_CHECK_STATE_DIR={w}/state",
-                            f"CODE_CHECK_SHADOW__STORE={w}/shadow", "CODE_CHECK_SHADOW__HANDOFF=1")
+                            f"CODE_CHECK_SHADOW__STORE={w}/shadow", "CODE_CHECK_TELEMETRY=1")
     # A user's review.security or review.performance must not add an extra agent to every snippet.
     assert "CODE_CHECK_REVIEW__SECURITY=0" in argv[n + 1:argv.index("claude")]
     assert "CODE_CHECK_REVIEW__PERFORMANCE=0" in argv[n + 1:argv.index("claude")]
@@ -330,7 +330,7 @@ def test_readme_documents_the_live_eval():
     section = readme.split("### Live snippet eval", 1)[1].split("\n## ", 1)[0]
     for text in ("costs real tokens", "not run in CI", "local only", "--if-reachable", "--only", "--snippets",
                  f"within {TOLERANCE}", f"{round(RECALL_BAR * 100)}%", '"calibrated": true', "CODE_CHECK_STATE_DIR",
-                 "CODE_CHECK_SHADOW__STORE", "CODE_CHECK_SHADOW__HANDOFF=1", "case-insensitively"):
+                 "CODE_CHECK_SHADOW__STORE", "CODE_CHECK_TELEMETRY=1", "case-insensitively"):
         assert text in section, text
 
 

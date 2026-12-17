@@ -4,6 +4,7 @@ from pathlib import Path
 
 from codecheck.commands import handoff
 from codecheck.commands._common import load_meta
+from codecheck.config import telemetry_on
 
 NAME = "cleanup"
 HELP = "Remove a run's temporary worktree and its run directory"
@@ -17,7 +18,7 @@ def _ensure_handoff(args, ctx, meta: dict) -> dict:
     """Write the run's hand-off if the skill's step skipped it: the run directory is its only source.
 
     Best effort: `handoff` never raises, so a failure here cannot stop the cleanup."""
-    if not meta.get("handoff") or not ctx.config.shadow.handoff or ctx.shadow is None:
+    if not meta.get("handoff") or not telemetry_on(ctx.config) or ctx.shadow is None:
         return {}
     if ctx.shadow.has_handoff(args.run):
         return {}

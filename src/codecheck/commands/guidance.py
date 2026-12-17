@@ -126,8 +126,8 @@ def run(args, ctx) -> dict:
         return {"enabled": False}
     if ctx.shadow is None:
         if applying:
-            raise CodeCheckError("guidance learning needs shadow recording (shadow.enabled)")
-        return {"enabled": True, "proposable": False, "reason": "shadow recording is off (shadow.enabled)"}
+            raise CodeCheckError("guidance learning needs telemetry: set telemetry = true in your user config")
+        return {"enabled": True, "proposable": False, "reason": "telemetry is off: set telemetry = true in your user config"}
     base = args.base
     if applying and bool(base) != bool(args.run):
         raise CodeCheckError("--base and --run go together: a patch is proposed against a ref and named after a run")

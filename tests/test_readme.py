@@ -132,9 +132,16 @@ def test_documents_performance_review():
 
 
 def test_documents_shadow_and_codex_settings():
-    assert "## Shadow and golden settings" in CONF
-    for key in ("shadow.handoff", "golden.licenses", "codex.max_parallel", "[codex_models]"):
+    assert "## Telemetry, shadow and golden settings" in CONF
+    for key in ("`telemetry`", "shadow.blind", "shadow.handoff", "golden.licenses", "codex.max_parallel", "[codex_models]"):
         assert key in CONF, key
+
+
+def test_readme_says_telemetry_is_off_and_one_switch():
+    section = README.split("### Telemetry (off by default)", 1)[1].split("\n### ", 1)[0]
+    for text in ("`telemetry = true`", "CODE_CHECK_TELEMETRY=1", "never sent anywhere", "shadow report", "shadow pull",
+                 "never changes a review"):
+        assert text in section, text
 
 
 def test_repo_code_check_md_has_the_two_instructions():

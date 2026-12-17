@@ -122,6 +122,6 @@ def test_doctor_checks_gh_for_github_and_glab_for_gitlab(tmp_path):
         _, out = call(make_ctx(tmp_path, tmp_path, provider=provider, runner=r), "doctor")
         return [c["name"] for c in out["checks"]], [a[0] for a in r.argvs()]
 
-    assert names(FakeProvider()) == (["python", "git", "gh", "gh auth", "claude"], ["git", "gh", "gh", "claude"])
-    assert names(GitHubProvider(FakeRunner())) == (["python", "git", "gh", "gh auth", "claude"], ["git", "gh", "gh", "claude"])
-    assert names(GitLabProvider(FakeRunner())) == (["python", "git", "glab", "glab auth", "claude"], ["git", "glab", "glab", "claude"])
+    assert names(FakeProvider()) == (["python", "git", "gh", "gh auth", "claude", "telemetry"], ["git", "gh", "gh", "claude"])
+    assert names(GitHubProvider(FakeRunner())) == (["python", "git", "gh", "gh auth", "claude", "telemetry"], ["git", "gh", "gh", "claude"])
+    assert names(GitLabProvider(FakeRunner())) == (["python", "git", "glab", "glab auth", "claude", "telemetry"], ["git", "glab", "glab", "claude"])

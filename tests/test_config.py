@@ -295,3 +295,44 @@ def test_routing_values_are_validated(tmp_path, text, key):
     write(repo / ".code-check.toml", text)
     with pytest.raises(ConfigError, match=key):
         load_config(repo, tmp_path / "home", {})
+
+
+def test_telemetry_is_off_by_default_and_one_switch_turns_it_on(tmp_path):
+    from codecheck.config import blind_on, deprecated_keys, telemetry_on
+
+    cfg = load_config(tmp_path / "repo", tmp_path / "home", {})
+    assert cfg.telemetry is False and not telemetry_on(cfg) and not blind_on(cfg) and deprecated_keys(cfg) == []
+    on = load_config(tmp_path / "repo", tmp_path / "home", {"CODE_CHECK_TELEMETRY": "1"})
+    assert telemetry_on(on) and not blind_on(on) and deprecated_keys(on) == []
+    write(tmp_path / "home/.config/code-check/config.toml", "telemetry = true\n")
+    assert telemetry_on(load_config(tmp_path / "repo", tmp_path / "home", {}))
+
+
+def test_repo_file_cannot_turn_telemetry_on(tmp_path):
+    write(tmp_path / "repo/.code-check.toml", "telemetry = true\n")
+    with pytest.raises(ConfigError, match=r"telemetry.*repository"):
+        load_config(tmp_path / "repo", tmp_path / "home", {})
+
+
+def test_blind_needs_telemetry_and_old_shadow_keys_still_work(tmp_path):
+    from codecheck.config import blind_on, deprecated_keys, telemetry_on
+
+    load = lambda env: load_config(tmp_path / "repo", tmp_path / "home", env)
+    assert not blind_on(load({"CODE_CHECK_SHADOW__BLIND": "1"}))  # blind alone records nothing and blinds nothing
+    assert blind_on(load({"CODE_CHECK_SHADOW__BLIND": "1", "CODE_CHECK_TELEMETRY": "1"}))
+    old = load({"CODE_CHECK_SHADOW__ENABLED": "1"})
+    assert telemetry_on(old) and not blind_on(old) and deprecated_keys(old) == ["shadow.enabled"]
+    old = load({"CODE_CHECK_SHADOW__HANDOFF": "1"})
+    assert telemetry_on(old) and blind_on(old) and deprecated_keys(old) == ["shadow.handoff"]
+
+
+def test_build_context_records_nothing_by_default(tmp_path):
+    from fakes import FakeProvider, FakeRunner
+
+    from codecheck.cli import build_context
+
+    env = {"CODE_CHECK_SHADOW__STORE": str(tmp_path / "s"), "CODE_CHECK_STATE_DIR": str(tmp_path / "st")}
+    runner = FakeRunner().on_prefix("git", returncode=1, stderr="not a repo")
+    assert build_context(tmp_path, env, tmp_path / "home", runner, FakeProvider()).shadow is None
+    env["CODE_CHECK_TELEMETRY"] = "1"
+    assert build_context(tmp_path, env, tmp_path / "home", runner, FakeProvider()).shadow is not None

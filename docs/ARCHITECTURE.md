@@ -209,6 +209,29 @@ State lives in `state_dir/state.json` (the directory is created readable only by
 
 Nothing is filed without `answer --choice post`, and the filed body is the draft file as it stands when you post. `pending` says `ask` at most once per `feedback.min_interval_hours`, never when `CODE_CHECK_UNATTENDED` or `CODE_CHECK_HEADLESS` is set (headless runs only queue), and not after `never`. Never allowlist `code-check feedback answer`: Claude Code's permission prompt is part of the consent, because the CLI cannot tell a person from an agent. The `feedback` skill owns the prompt: the whole draft and the choices go in one chat message that ends the turn, and only a later reply typed by the user is acted on (no question dialog); `--user-initiated` skips the interval, any snooze and `never`, but not the consent. See decisions 0053 and 0064.
 
+## Telemetry
+
+One switch, `telemetry` (user config or `CODE_CHECK_TELEMETRY=1`, never a repository's `.code-check.toml`), off by default. Off: `build_context` makes no `ShadowStore`, so nothing is written anywhere. On: every review writes its records to the local store (`shadow.store`, scrubbed, 0600) through `ctx.guarded(...)`, so a recording failure is a warning and never changes a command. Telemetry never makes a review blind; that is the separate maintainer setting `shadow.blind` (see [MAINTAINING.md](MAINTAINING.md#shadow-mode)).
+
+What a run records, per run id: `run` (skill, mode, repo, PR, head, version, config hash, panel, models), `reviewer_finding` (kept or dropped by the aggregator), `finding` (with `inline`), `decision` (event, `incomplete`, `search_unavailable`), `dropped`, and from the hand-off step a `signals` record (tool calls, tool errors per tool, retries, permission denials, turns, output tokens: counts only) next to the hand-off folder with the scrubbed transcripts. `run-pr` adds `headless_run` (cost, usage, duration, ok). Later, `shadow collect` adds `outcome` (resolved, outdated, replies, reactions per posted comment), `human_comment` (with the finding it matches, if any) and `pr_state` (open, merged or closed, written when it changes), and `address-comments` adds `verdict`.
+
+`shadow report` reads only counts, labels and ids, never a finding's text, diff or transcript. It gives each posted inline finding one outcome class and computes an agreement rate; the classes and the formula are defined once, in the docstring of `src/codecheck/shadow/report.py`.
+
+**In CI.** The action's `telemetry: "true"` sets `CODE_CHECK_TELEMETRY=1` and uploads a workflow artifact (`code-check-telemetry-<run>-<attempt>`, 30 days); there is no other storage to set up. Anyone signed in to GitHub can download a public repository's artifacts, and the store holds findings the aggregator never posted, so for a public repository (or one whose visibility is unknown) the action uploads only what `code-check shadow export-public --out DIR` writes: `run`, `finding`, `decision`, `signals` and `headless_run` records reduced to ids, labels and counts, with no finding text, diff, transcript or raw output. A private repository gets the whole store. `code-check shadow pull --repo OWNER/NAME [--since DAYS]` lists the telemetry artifacts with `gh` (each call bounded at 300 seconds), downloads each once (a `pulled.json` ledger in the store) and imports it; `--dir` imports an unzipped folder. Artifact contents are untrusted (decision 0074): artifacts of fork PRs, or whose repository ids are missing, are skipped unless `--include-forks`, and every record is checked and written again through the store; the exact rules are in the docstring of `src/codecheck/shadow/pull.py`. Then `shadow collect --all` (needs read access to the reviewed repositories) and `shadow report`.
+
+On GitLab, set the variable on the review job and keep the store as a job artifact; for a public project, keep only the output of `code-check shadow export-public` (add it to the job's `script` and list its folder instead). Download it with `glab` or from the job page, unzip it and run `code-check shadow pull --dir <folder>`:
+
+```yaml
+code-check:
+  variables:
+    CODE_CHECK_TELEMETRY: "1"
+    CODE_CHECK_SHADOW__STORE: "$CI_PROJECT_DIR/.code-check-shadow"
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [".code-check-shadow/"]
+```
+
 ## Safety model
 
 - Never force-pushes: the git layer has no force option. Pushes happen only after the configured `address.test_command` passes (when set) and only when the remote branch has no commits you lack.

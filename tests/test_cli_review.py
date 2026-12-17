@@ -58,7 +58,7 @@ def test_local_flow_and_unchanged_noop_and_seen_suppression(tmp_path):
     code, res = call(ctx, "post", "--run", out2["run_id"])
     assert res["new_count"] == 0 and res["unchanged_count"] == 1
     code, res = call(ctx, "cleanup", "--run", out2["run_id"])
-    assert res == {"removed": False, "run_dir_removed": True} and not Path(out2["run_dir"]).exists()
+    assert res["removed"] is False and res["run_dir_removed"] is True and not Path(out2["run_dir"]).exists()
 
 
 def test_pr_flow_posts_one_inline_review_and_marks_head(tmp_path):
@@ -259,7 +259,7 @@ def test_cleanup_keeps_the_run_dir_when_the_worktree_survives(tmp_path):
     out = run_pr_context(ctx, pr)
     ctx.git.worktree_remove = lambda path: None  # removal silently failed
     _code, res = call(ctx, "cleanup", "--run", out["run_id"])
-    assert res == {"removed": False, "run_dir_removed": False} and Path(out["run_dir"]).exists()
+    assert res["removed"] is False and res["run_dir_removed"] is False and Path(out["run_dir"]).exists()
 
 
 def test_sync_command_reports_freshness(tmp_path):
@@ -869,14 +869,14 @@ def test_context_blind_when_handoff_on(tmp_path):
     assert (meta["handoff"], meta["blind"], meta["repo_private"]) == (True, True, None)
 
 
-def test_context_unchanged_when_handoff_off(tmp_path):
-    ctx, provider, pr = pr_setup(tmp_path)
+def test_telemetry_alone_never_makes_a_review_blind(tmp_path):
+    ctx, provider, pr = pr_setup(tmp_path)  # telemetry on, shadow.blind off
     provider.threads[pr.ref] = [_human_thread()]
     code, out = call(ctx, "context", "--mode", "pr", "--pr", str(pr.ref))
     assert code == 0, out
-    new = {"handoff", "blind", "repo_private"}
     meta = json.loads((Path(out["run_dir"]) / "context.json").read_text())
-    assert not new & out.keys() and not new & meta.keys() and not new & _run_record(ctx, out).keys()
+    assert out["handoff"] is True and out["blind"] is False and meta["blind"] is False
+    assert meta["repo_private"] is None and _run_record(ctx, out)["blind"] is False
     assert provider.private_calls == [] and provider.thread_calls
     assert "why?" in (Path(out["run_dir"]) / "existing-comments.md").read_text()
 

@@ -135,7 +135,7 @@ def review_argv(ctx, workdir: Path, *, fixed_panel: bool = True, seed: Path | No
     root = plugin_root(ctx.env)
     # Paths are absolute, so never start with '-'; tools and permission mode are validated with the config.
     isolate = [f"CODE_CHECK_STATE_DIR={workdir}/state", f"CODE_CHECK_SHADOW__STORE={workdir}/shadow",
-               "CODE_CHECK_SHADOW__HANDOFF=1",
+               "CODE_CHECK_TELEMETRY=1",
                # The throwaway repository's base is origin/main, whatever the user configured.
                "CODE_CHECK_REMOTE=origin", "CODE_CHECK_BASE_BRANCH=main"]
     if pin_cli and not ctx.env.get("CODE_CHECK_PYTHON"):

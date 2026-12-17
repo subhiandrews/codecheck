@@ -1,5 +1,7 @@
 import sys
 
+from codecheck.config import deprecated_keys, telemetry_on
+
 NAME = "doctor"
 HELP = "Check prerequisites (python, git, gh or glab, its auth, claude)"
 MIN_PY = (3, 14, 10)
@@ -29,4 +31,8 @@ def run(args, ctx) -> dict:
         text = (res.stdout or res.stderr).strip()
         checks.append({"name": name, "ok": res.returncode == 0, "required": required,
                        "detail": text.splitlines()[0] if text else ""})
+    old = deprecated_keys(ctx.config)
+    checks.append({"name": "telemetry", "ok": not old, "required": False,
+                   "detail": ("on" if telemetry_on(ctx.config) else "off")
+                   + (f"; {', '.join(old)} is deprecated: set telemetry = true instead" if old else "")})
     return {"ok": all(c["ok"] or not c["required"] for c in checks), "checks": checks}
