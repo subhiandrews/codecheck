@@ -10,8 +10,8 @@ User-visible changes per release, newest first. Earlier releases: `git log`. The
 
 ### Added
 - `code-check shadow report [--repo] [--since] [--html]`: coverage, what became of posted findings (fixed, acknowledged, disputed, discussed, ignored), agreement rate, cost, tool errors, by version, with no finding text.
-- `code-check shadow pull --repo OWNER/NAME | --dir DIR`: imports telemetry that CI uploaded as workflow artifacts (fork PRs skipped unless `--include-forks`), and `shadow export-public`: the records a public repository's artifact may carry (ids, labels and counts, no finding text).
-- The report counts tool calls and tool errors per run, and whether each PR was merged or closed.
+- `code-check shadow pull --repo OWNER/NAME | --dir DIR`: imports telemetry that CI uploaded as workflow artifacts (fork PRs skipped unless `--include-forks`).
+- `code-check shadow export-public`: the records a public repository's artifact may carry (ids, labels and counts, no finding text).
 
 ## [1.9.12]
 

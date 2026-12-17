@@ -29,7 +29,8 @@ MAX_CATEGORIES = 15
 
 
 def classify(outcome: dict | None, matched_by_human: bool, pr_state: str | None) -> str:
-    """One class per posted finding; the most specific signal wins (a verdict, then a reaction, then the thread)."""
+    """One class per posted finding: a negative verdict or reaction wins, then an outdated thread, then positive signals,
+    then replies."""
     o = outcome or {}
     verdict = o.get("verdict")
     reactions = o.get("reactions") if isinstance(o.get("reactions"), dict) else {}
