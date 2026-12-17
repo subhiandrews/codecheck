@@ -97,6 +97,15 @@ def test_import_keeps_only_ci_record_types_and_never_queues_a_run(tmp_path):
     assert dest.has_handoff(RID) and claim_next(dest, now=10.0)["run"] is None  # imported runs never reach a round
 
 
+def test_import_keeps_a_record_holding_a_unicode_line_separator(tmp_path):
+    store = ShadowStore(tmp_path / "src")
+    store.append(RID, {"type": "run", "skill": "review-pr"})
+    store.append(RID, {"type": "finding", "id": "f1", "category": "a\u2028b\u0085c"})  # written unescaped
+    dest = ShadowStore(tmp_path / "store")
+    assert import_dir(dest, store.root)["records"] == 2
+    assert [r["category"] for r in dest.read(RID) if r["type"] == "finding"] == ["a\u2028b\u0085c"]
+
+
 def test_import_refuses_deep_or_non_finite_json(tmp_path):
     deep = "[" * 5000 + "]" * 5000  # past the parser's recursion limit
     value: list = [1]

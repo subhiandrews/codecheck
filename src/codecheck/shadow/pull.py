@@ -158,7 +158,7 @@ def _import_runs(shadow: ShadowStore, src: Path, repo: str | None) -> dict:
             skipped += 1
             continue
         now = shadow.now()
-        kept = [r for r in (_record(_loads(line), run_id, now) for line in text.splitlines()) if r is not None]
+        kept = [r for r in (_record(_loads(line), run_id, now) for line in text.split("\n")) if r is not None]
         if not kept:
             continue
         if repo and not _belongs(kept, repo):
@@ -244,7 +244,7 @@ def pull_github(runner, shadow: ShadowStore, repo: str, *, cwd: Path, since_days
     def skip(reason: str) -> None:
         out["skipped"][reason] = out["skipped"].get(reason, 0) + 1
 
-    for line in res.stdout.splitlines():
+    for line in res.stdout.split("\n"):  # one JSON value per line; splitlines() also breaks on U+2028
         try:
             art = json.loads(line)
         except ValueError:
