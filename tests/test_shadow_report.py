@@ -139,6 +139,7 @@ def test_report_survives_odd_imported_values(tmp_path):
     shadow = ShadowStore(tmp_path)
     seed(shadow)
     shadow.append("eeeeeeeeeeee", {"type": "run", "skill": ["review-pr"], "mode": "pr", "pr": "o/r#9", "ts": NOW})
+    shadow.append("dddddddddddd", {"type": "run", "mode": "pr", "pr": "o/r#10", "ts": NOW})  # no skill key at all
     shadow.append("ffffffffffff", {"type": "run", "skill": "review-pr", "mode": "pr", "pr": "o/r#8", "ts": NOW,
                                    "tool_version": "1.\u00b2.0"})
     shadow.append("ffffffffffff", {"type": "headless_run", "pr": "o/r#8", "cost_usd": float("nan"), "duration_s": True})

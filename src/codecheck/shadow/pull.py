@@ -110,8 +110,8 @@ def _record(rec, run_id: str, now: float) -> dict | None:
     drop = ("schema", "run_id", "repo_private") if rec["type"] == "run" else ("schema", "run_id")
     out = {k: v for k, v in rec.items() if k not in drop}
     ts = out.pop("ts", None)
-    if isinstance(ts, (int, float)) and not isinstance(ts, bool) and math.isfinite(ts):
-        out["ts"] = min(ts, now)  # no later than the import; without one the store stamps the import time
+    if (isinstance(ts, int) and not isinstance(ts, bool)) or (isinstance(ts, float) and math.isfinite(ts)):
+        out["ts"] = min(ts, now)  # no later than the import (an int compares exactly, however long); else import time
     return {**out, "imported": True} if rec["type"] == "run" else out
 
 
@@ -245,9 +245,8 @@ def pull_github(runner, shadow: ShadowStore, repo: str, *, cwd: Path, since_days
         out["skipped"][reason] = out["skipped"].get(reason, 0) + 1
 
     for line in res.stdout.split("\n"):  # one JSON value per line; splitlines() also breaks on U+2028
-        try:
-            art = json.loads(line)
-        except ValueError:
+        art = _loads(line) if line.strip() else None
+        if not isinstance(art, dict):
             continue
         art_id, name = art.get("id"), art.get("name")
         wf = art.get("workflow_run") if isinstance(art.get("workflow_run"), dict) else {}

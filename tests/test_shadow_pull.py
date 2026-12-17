@@ -116,12 +116,13 @@ def test_import_refuses_deep_or_non_finite_json(tmp_path):
         json.dumps({"run_id": RID, "type": "run", "skill": "review-pr"}),
         deep, nested,
         json.dumps({"run_id": RID, "type": ["finding"]}), json.dumps({"run_id": RID, "type": {"a": 1}}),
+        json.dumps({"run_id": RID, "type": "decision", "ts": 10**400}),  # too large for a float: still imported
         '{"run_id": "' + RID + '", "type": "headless_run", "cost_usd": NaN}',
         '{"run_id": "' + RID + '", "type": "headless_run", "cost_usd": 1e999}',
     ])
     (art / f"{RID}.raw.json").write_text(deep)
     dest = ShadowStore(tmp_path / "store")
-    assert import_dir(dest, art)["records"] == 1
+    assert import_dir(dest, art)["records"] == 2
     assert dest.read_raw(RID) is None
 
 
@@ -216,7 +217,8 @@ class Downloader(FakeRunner):
 
 def test_pull_github_skips_forks_expired_malformed_and_already_pulled(tmp_path):
     listing = "\n".join((_artifact(10, 111), _artifact(11, 222, fork=True), _artifact(12, 333, expired=True),
-                         _artifact(13, 444, name="code-check-telemetry-x;rm"), _artifact(14, 555, ids=False), "not json"))
+                         _artifact(13, 444, name="code-check-telemetry-x;rm"), _artifact(14, 555, ids=False), "not json",
+                         "[1, 2]", "7"))
     shadow = ShadowStore(tmp_path / "store")
     runner = Downloader(listing)
     out = pull_github(runner, shadow, "o/r", cwd=tmp_path)
@@ -288,3 +290,11 @@ def test_pull_github_reports_runs_of_another_repository(tmp_path):
     shadow = ShadowStore(tmp_path / "store")
     out = pull_github(Downloader(_artifact(10, 111)), shadow, "x/y", cwd=tmp_path)
     assert out["artifacts"] == 1 and out["runs"] == 0 and out["skipped"] == {"other_repository": 1}
+
+
+def test_pull_github_reads_a_listing_line_holding_a_unicode_line_separator(tmp_path):
+    shadow = ShadowStore(tmp_path / "store")
+    art = json.loads(_artifact(10, 111))
+    art["note"] = "a\u2028b\u0085c"  # gh prints it unescaped
+    out = pull_github(Downloader(json.dumps(art, ensure_ascii=False)), shadow, "o/r", cwd=tmp_path)
+    assert out["artifacts"] == 1 and shadow.read("000000000111")

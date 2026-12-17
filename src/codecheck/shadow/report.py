@@ -144,7 +144,8 @@ def build_report(shadow: ShadowStore, *, repo: str | None = None, since_days: fl
             if (duration := _num(h.get("duration_s"))) is not None:
                 durations.append(duration)
         run = next((r for r in recs if r.get("type") == "run"), None)
-        if not wanted(run) or not isinstance(run.get("skill"), (str, type(None))) or run["skill"] not in _REVIEW_SKILLS:
+        skill = run.get("skill") if run else None
+        if not wanted(run) or not isinstance(skill, (str, type(None))) or skill not in _REVIEW_SKILLS:
             continue
         version = str(run.get("tool_version") or "unknown")
         v = versions.setdefault(version, {"runs": 0, "outcomes": {}, "tool_calls": 0, "tool_errors": 0})
