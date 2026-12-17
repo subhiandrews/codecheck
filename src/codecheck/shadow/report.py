@@ -13,6 +13,7 @@ Agreement is (fixed + acknowledged) / (fixed + acknowledged + disputed); `ignore
 
 import html
 import json
+import math
 import time
 from collections.abc import Callable
 
@@ -79,8 +80,14 @@ def _from_handoff(shadow: ShadowStore, run_id: str) -> dict | None:
     return signal_counts(signals if isinstance(signals, dict) else None, transcript=bool(data.get("transcript")))
 
 
+def _num(value) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+        return float(value)
+    return None
+
+
 def _version_key(version: str) -> tuple:
-    return tuple(int(p) if p.isdigit() else -1 for p in version.split("."))
+    return tuple(int(p) if p.isascii() and p.isdecimal() and len(p) < 10 else -1 for p in version.split("."))
 
 
 def build_report(shadow: ShadowStore, *, repo: str | None = None, since_days: float | None = None,
@@ -124,12 +131,12 @@ def build_report(shadow: ShadowStore, *, repo: str | None = None, since_days: fl
                 continue
             headless += 1
             headless_failed += h.get("ok") is False
-            if isinstance(h.get("cost_usd"), (int, float)):
-                costs.append(float(h["cost_usd"]))
-            if isinstance(h.get("duration_s"), (int, float)):
-                durations.append(float(h["duration_s"]))
+            if (cost := _num(h.get("cost_usd"))) is not None:
+                costs.append(cost)
+            if (duration := _num(h.get("duration_s"))) is not None:
+                durations.append(duration)
         run = next((r for r in recs if r.get("type") == "run"), None)
-        if not wanted(run) or run.get("skill") not in _REVIEW_SKILLS:
+        if not wanted(run) or not isinstance(run.get("skill"), (str, type(None))) or run["skill"] not in _REVIEW_SKILLS:
             continue
         version = str(run.get("tool_version") or "unknown")
         v = versions.setdefault(version, {"runs": 0, "outcomes": {}, "tool_calls": 0, "tool_errors": 0})

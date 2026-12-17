@@ -3,7 +3,7 @@ import json
 import pytest
 from clihelp import call, make_ctx
 
-from codecheck.shadow.report import build_report, classify, render_html
+from codecheck.shadow.report import _version_key, build_report, classify, render_html
 from codecheck.shadow.store import ShadowStore
 
 NOW = 1_800_000_000.0
@@ -132,3 +132,21 @@ def test_cli_report_writes_html_and_needs_telemetry(tmp_path):
         assert code == 1 and "--since" in out["error"], bad
     code, out = call(make_ctx(tmp_path / "off", tmp_path, telemetry=False), "shadow", "report")
     assert code == 1 and "telemetry is off" in out["error"]
+
+
+def test_report_survives_odd_imported_values(tmp_path):
+    shadow = ShadowStore(tmp_path)
+    seed(shadow)
+    shadow.append("eeeeeeeeeeee", {"type": "run", "skill": ["review-pr"], "mode": "pr", "pr": "o/r#9", "ts": NOW})
+    shadow.append("ffffffffffff", {"type": "run", "skill": "review-pr", "mode": "pr", "pr": "o/r#8", "ts": NOW,
+                                   "tool_version": "1.\u00b2.0"})
+    shadow.append("ffffffffffff", {"type": "headless_run", "pr": "o/r#8", "cost_usd": float("nan"), "duration_s": True})
+    report = build_report(shadow, now=lambda: NOW)
+    assert "1.\u00b2.0" in report["by_version"] and report["cost"]["with_cost"] == 0  # NaN cost and bool duration dropped
+    assert report["cost"]["duration_p50_s"] is None
+    json.loads(json.dumps(report, allow_nan=False))  # still one valid JSON document
+
+
+def test_version_key_orders_numerically_and_never_raises():
+    assert _version_key("1.10.0") > _version_key("1.9.12")
+    assert _version_key("1.\u00b2") == (1, -1) and _version_key("1." + "9" * 5000) == (1, -1)
