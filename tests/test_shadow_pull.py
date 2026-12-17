@@ -307,9 +307,9 @@ def test_a_local_run_survives_export_and_import(tmp_path):
     store = ShadowStore(tmp_path / "src")
     store.append(RID, {"type": "run", "skill": "review-local", "mode": "local", "repo": None, "pr": None})
     export_public(store, tmp_path / "public")
-    dest = ShadowStore(tmp_path / "store")
-    for repo in (None, "o/r"):
+    for repo in (None, "o/r"):  # a fresh store each time, so the --repo pass reaches the repository check
+        dest = ShadowStore(tmp_path / f"store-{repo or 'all'}")
         out = import_dir(dest, tmp_path / "public", repo=repo)
-        assert out["runs"] + out["already_present"] == 1
-    [run] = [r for r in dest.read(RID) if r["type"] == "run"]
-    assert run["skill"] == "review-local" and run["pr"] is None
+        assert out["runs"] == 1
+        [run] = [r for r in dest.read(RID) if r["type"] == "run"]
+        assert run["skill"] == "review-local" and run["pr"] is None
