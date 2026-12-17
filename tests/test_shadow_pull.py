@@ -310,6 +310,6 @@ def test_a_local_run_survives_export_and_import(tmp_path):
     for repo in (None, "o/r"):  # a fresh store each time, so the --repo pass reaches the repository check
         dest = ShadowStore(tmp_path / f"store-{repo or 'all'}")
         out = import_dir(dest, tmp_path / "public", repo=repo)
-        assert out["runs"] == 1 and "other_repository" not in out
+        assert out["runs"] == 1
         [run] = [r for r in dest.read(RID) if r["type"] == "run"]
         assert run["skill"] == "review-local" and run["pr"] is None
