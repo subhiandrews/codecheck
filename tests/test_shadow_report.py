@@ -145,7 +145,12 @@ def test_report_survives_odd_imported_values(tmp_path):
     shadow.append("ffffffffffff", {"type": "headless_run", "pr": "o/r#8", "cost_usd": float("nan"), "duration_s": True})
     shadow.append("ffffffffffff", {"type": "headless_run", "pr": "o/r#8", "cost_usd": 10**400, "duration_s": 1e308})
     shadow.append("ffffffffffff", {"type": "headless_run", "pr": "o/r#8", "cost_usd": 1e308})
+    seeded = ShadowStore(tmp_path / "seed-only")
+    seed(seeded)
+    before = build_report(seeded, now=lambda: NOW)["coverage"]["review_runs"]
     report = build_report(shadow, now=lambda: NOW)
+    # the list skill is left out; no skill counts, as runs recorded before `skill` existed do; ffff counts
+    assert report["coverage"]["review_runs"] == before + 2
     assert "1.\u00b2.0" in report["by_version"] and report["cost"]["with_cost"] == 0  # NaN cost and bool duration dropped
     assert report["cost"]["duration_p50_s"] is None
     json.loads(json.dumps(report, allow_nan=False))  # still one valid JSON document

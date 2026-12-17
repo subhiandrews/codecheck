@@ -7,7 +7,8 @@ Only the record types a CI review writes are kept. Verdicts, outcomes, human com
 (this machine records them from GitHub itself); a run record loses `repo_private`, so an imported run never reaches the
 hand-off queue, which takes only runs recorded as public; a timestamp is never later than the import, so an artifact
 cannot make its run the newest one for a PR; and `shadow pull --repo` drops a run that names another repository.
-JSON nested deeper than MAX_DEPTH or holding NaN or Infinity is refused; symlinks, and hand-off files more than three
+JSON nested deeper than MAX_DEPTH or holding NaN or Infinity is refused, and so is a record whose names (LABEL_KEYS)
+are not strings; symlinks, and hand-off files more than three
 levels deep, are skipped. An imported run starts and ends with an `import` record, so one that stopped part way is
 imported again (a run recorded on this machine has none and is never replaced), and one pull imports at a time.
 """
@@ -33,6 +34,10 @@ LEDGER = "pulled.json"
 GH_TIMEOUT = 300  # seconds for one gh call: a stalled download must not hang the pull
 MAX_DEPTH = 32  # records are a few levels deep; deeper JSON from an artifact is refused before anything recurses on it
 IMPORT_TYPES = {"run", "reviewer_finding", "finding", "dropped", "decision", "signals", "runtime", "headless_run"}
+# Fields that commands use as names (PR refs, ids, labels): a record holding one that is not a string is dropped, so
+# no reader (collect, report, export) meets a list or a number where it parses a name.
+LABEL_KEYS = ("repo", "pr", "skill", "mode", "head_sha", "tool_version", "config_hash", "id", "file", "severity",
+              "category", "reviewer", "event", "runtime")
 IMPORT_MARK = "import"  # the first and last record of an imported run: "started" without "done" is a partial import
 
 
@@ -107,6 +112,8 @@ def _record(rec, run_id: str, now: float) -> dict | None:
         return None
     if not isinstance(rec.get("type"), str) or rec["type"] not in IMPORT_TYPES:
         return None
+    if any(k in rec and not isinstance(rec[k], str) for k in LABEL_KEYS):
+        return None
     drop = ("schema", "run_id", "repo_private") if rec["type"] == "run" else ("schema", "run_id")
     out = {k: v for k, v in rec.items() if k not in drop}
     ts = out.pop("ts", None)
@@ -118,10 +125,10 @@ def _record(rec, run_id: str, now: float) -> dict | None:
 def _belongs(records: list[dict], repo: str) -> bool:
     """Every repository or PR a run's records name is `repo` (or a PR of it); GitHub names ignore case."""
     want = repo.casefold()
-    for rec in records:
-        if "repo" in rec and str(rec["repo"]).casefold() != want:
+    for rec in records:  # _record has already made `repo` and `pr` strings
+        if "repo" in rec and rec["repo"].casefold() != want:
             return False
-        if "pr" in rec and not (isinstance(rec["pr"], str) and rec["pr"].casefold().startswith(f"{want}#")):
+        if "pr" in rec and not rec["pr"].casefold().startswith(f"{want}#"):
             return False
     return True
 

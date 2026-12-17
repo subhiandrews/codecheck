@@ -117,6 +117,8 @@ def test_import_refuses_deep_or_non_finite_json(tmp_path):
         deep, nested,
         json.dumps({"run_id": RID, "type": ["finding"]}), json.dumps({"run_id": RID, "type": {"a": 1}}),
         json.dumps({"run_id": RID, "type": "decision", "ts": 10**400}),  # too large for a float: still imported
+        json.dumps({"run_id": RID, "type": "finding", "id": "f3", "pr": ["o/r#1"]}),
+        json.dumps({"run_id": RID, "type": "finding", "id": 7}), json.dumps({"run_id": RID, "type": "run", "repo": {}}),
         '{"run_id": "' + RID + '", "type": "headless_run", "cost_usd": NaN}',
         '{"run_id": "' + RID + '", "type": "headless_run", "cost_usd": 1e999}',
     ])
