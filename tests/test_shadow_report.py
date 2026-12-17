@@ -141,6 +141,8 @@ def test_report_survives_odd_imported_values(tmp_path):
     shadow.append("ffffffffffff", {"type": "run", "skill": "review-pr", "mode": "pr", "pr": "o/r#8", "ts": NOW,
                                    "tool_version": "1.\u00b2.0"})
     shadow.append("ffffffffffff", {"type": "headless_run", "pr": "o/r#8", "cost_usd": float("nan"), "duration_s": True})
+    shadow.append("ffffffffffff", {"type": "headless_run", "pr": "o/r#8", "cost_usd": 10**400, "duration_s": 1e308})
+    shadow.append("ffffffffffff", {"type": "headless_run", "pr": "o/r#8", "cost_usd": 1e308})
     report = build_report(shadow, now=lambda: NOW)
     assert "1.\u00b2.0" in report["by_version"] and report["cost"]["with_cost"] == 0  # NaN cost and bool duration dropped
     assert report["cost"]["duration_p50_s"] is None

@@ -103,6 +103,7 @@ def test_import_refuses_deep_or_non_finite_json(tmp_path):
     art = _hostile(tmp_path, [
         json.dumps({"run_id": RID, "type": "run", "skill": "review-pr"}),
         deep, nested,
+        json.dumps({"run_id": RID, "type": ["finding"]}), json.dumps({"run_id": RID, "type": {"a": 1}}),
         '{"run_id": "' + RID + '", "type": "headless_run", "cost_usd": NaN}',
         '{"run_id": "' + RID + '", "type": "headless_run", "cost_usd": 1e999}',
     ])
@@ -250,3 +251,11 @@ def test_cli_pull_dir(tmp_path):
     ctx = make_ctx(tmp_path, tmp_path)
     code, out = call(ctx, "shadow", "pull", "--dir", str(artifact_dir(tmp_path / "art")))
     assert code == 0 and out["runs"] == 1 and ctx.shadow.read(RID)
+
+
+def test_cli_pull_dir_refuses_repo_only_options(tmp_path):
+    ctx = make_ctx(tmp_path, tmp_path)
+    art = artifact_dir(tmp_path / "art")
+    for extra in (["--since", "3"], ["--include-forks"]):
+        code, out = call(ctx, "shadow", "pull", "--dir", str(art), *extra)
+        assert code == 1 and "apply to --repo" in out["error"], extra

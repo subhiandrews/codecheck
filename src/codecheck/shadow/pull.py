@@ -100,7 +100,9 @@ def _import_handoff(shadow: ShadowStore, run_id: str, src: Path) -> int:
 
 
 def _record(rec, run_id: str) -> dict | None:
-    if not isinstance(rec, dict) or rec.get("run_id") != run_id or rec.get("type") not in IMPORT_TYPES:
+    if not isinstance(rec, dict) or rec.get("run_id") != run_id:
+        return None
+    if not isinstance(rec.get("type"), str) or rec["type"] not in IMPORT_TYPES:
         return None
     drop = ("schema", "run_id", "repo_private") if rec["type"] == "run" else ("schema", "run_id")
     out = {k: v for k, v in rec.items() if k not in drop}

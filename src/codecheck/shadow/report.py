@@ -80,10 +80,16 @@ def _from_handoff(shadow: ShadowStore, run_id: str) -> dict | None:
     return signal_counts(signals if isinstance(signals, dict) else None, transcript=bool(data.get("transcript")))
 
 
+MAX_NUM = 1e12  # no real cost or duration comes near it, so no sum of them can overflow to inf
+
+
 def _num(value) -> float | None:
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
-        return float(value)
-    return None
+    """A finite number within MAX_NUM; an imported record can hold NaN, inf or an int too large for a float."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, int):
+        return float(value) if -MAX_NUM <= value <= MAX_NUM else None  # compared as ints: float() of a huge one raises
+    return value if math.isfinite(value) and abs(value) <= MAX_NUM else None
 
 
 def _version_key(version: str) -> tuple:
