@@ -12,7 +12,7 @@ requires-python = ">=3.14"
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=9.2.0", "hypothesis>=6.170.40", "ruff>=0.17.6"]
+dev = ["pytest>=9.2.0", "hypothesis>=6.177.1", "ruff>=0.17.7"]
 evals = ["deepeval>=4.3.7,<5"]  # advisory DeepEval metrics in evals/deepeval; not part of the plugin, gates or CI
 
 [project.scripts]
